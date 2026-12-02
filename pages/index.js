@@ -20,7 +20,7 @@ import * as XLSX from "xlsx";
 import { normalizarTexto } from "../lib/texto";
 import { analisarGuia } from "../lib/guia";
 import { estadoDe, foiExecutada, opcoesDe, padraoDe, rotuloDe } from "../lib/estados";
-import { NOMES_DE_LOCAL, leituraDoLocal, nomeDoLocal } from "../lib/locais";
+import { NOMES_DE_LOCAL, leituraDoLocal, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
 import { ehDaVision, regrasDaVision } from "../lib/vision";
 import {
   osSoComplementares,
@@ -298,20 +298,6 @@ async function mensagemDeErro(r) {
 /** Onde o aparelho guarda o último local e os usados há pouco. */
 const CHAVE_DO_LOCAL = "hipnos_local";
 const CHAVE_DO_LOCAL_EM = "hipnos_local_confirmado_em";
-/** A hora em que o local lembrado passa a pedir confirmação. */
-const HORA_DE_CONFIRMAR_LOCAL = 7;
-
-/**
- * As 07:00 mais recentes que já passaram: hoje, se já são 07:00; senão,
- * ontem. Hora do aparelho, que é a de quem está no centro cirúrgico.
- */
-function ultimoCorteDoLocal(agora) {
-  const corte = new Date(agora);
-  corte.setHours(HORA_DE_CONFIRMAR_LOCAL, 0, 0, 0);
-  if (corte > agora) corte.setDate(corte.getDate() - 1);
-  return corte.getTime();
-}
-
 const CHAVE_DOS_RECENTES = "hipnos_locais_recentes";
 /** Três: o que cabe acima da lista completa sem empurrá-la para fora da folha. */
 const LOCAIS_RECENTES = 3;
@@ -1332,11 +1318,14 @@ export default function Home() {
   }, []);
 
   /**
-   * O local lembrado vale até as 07:00 do dia seguinte. Escolhido ontem à
-   * tarde, ele pede confirmação a partir das 07:00 de hoje: é a hora em que o
-   * plantão troca e o lugar de ontem deixa de ser um palpite seguro. Até
-   * confirmar ou trocar, os botões de lançamento esperam — barrar antes da
-   * foto é mais barato do que descobrir o local errado na conferência.
+   * O local lembrado vale até o próximo corte: 07:00, 13:00 ou 19:00, o que
+   * vier primeiro (`HORAS_DE_CONFIRMAR_LOCAL`, em `lib/locais.js`). São as
+   * trocas de período — quem opera num lugar de manhã e noutro depois do
+   * almoço não carrega o local da manhã tarde adentro.
+   *
+   * Passado o corte, o lugar de antes deixa de ser palpite seguro, e até
+   * confirmar ou trocar os botões de lançamento esperam: barrar antes da foto
+   * é mais barato do que descobrir o local errado na conferência.
    */
   const localPrecisaConfirmar = useMemo(() => {
     if (!localAtivo) return false;
