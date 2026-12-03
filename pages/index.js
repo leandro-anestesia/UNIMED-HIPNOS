@@ -97,6 +97,22 @@ function complementarMarcado(lista, item) {
   return (lista || []).find((s) => s === item || s.startsWith(`${item} — `)) || null;
 }
 
+/**
+ * A lista de complementares como uma assinatura: o que a Guia Complementar
+ * precisa cobrir.
+ *
+ * Ordenada, porque a ordem em que as caixas foram marcadas não muda o que vai
+ * na guia. E COM as horas, porque elas vão: trocar "3h" por "5h" é outra guia,
+ * e tem de pedir confirmação de novo.
+ */
+function assinaturaDoComplementar(lista) {
+  return [...(lista || [])]
+    .map((s) => (s || "").toString().trim())
+    .filter(Boolean)
+    .sort()
+    .join(" | ");
+}
+
 /** As horas de uma entrada já gravada. */
 function horasDe(entrada) {
   const m = (entrada || "").match(/ — (\d+)h$/);
@@ -1334,8 +1350,32 @@ export default function Home() {
   }, [localAtivo, localConfirmadoEm, relogio]);
   const podeLancar = !!localAtivo && !localPrecisaConfirmar;
 
+  /**
+   * O aceite da Guia Complementar, e por que ele é GRAVADO.
+   *
+   * Antes ele era só do formulário: quem lançasse um paciente, confirmasse a
+   * guia e depois abrisse o registro para corrigir um nome era obrigado a
+   * confirmar de novo. A guia não tinha mudado; o app é que não lembrava.
+   * Pedir a mesma confirmação a cada edição é como o aviso piscando que ele
+   * veio substituir — treina a pessoa a marcar sem ler.
+   *
+   * O que fica no registro é a ASSINATURA da lista no momento do aceite, e
+   * não um "sim". Assim a confirmação vale para a lista que foi confirmada:
+   * marcou outro complementar, tirou um, trocou as horas — a assinatura deixa
+   * de bater e o app pergunta de novo, que é exatamente quando deve.
+   *
+   * Registro antigo, de antes desta regra, não tem a assinatura: ele pergunta
+   * uma vez, e a partir daí não pergunta mais. Correto, porque dele ninguém
+   * nunca confirmou nada.
+   *
+   * Fica no registro e NÃO tem coluna na planilha, como o `conferido`: é
+   * controle de quem lança, não dado da cirurgia.
+   */
+  const assinaturaDoRascunho = assinaturaDoComplementar(draft.procedimentoComplementar);
+  const aceiteJaGravado =
+    assinaturaDoRascunho !== "" && assinaturaDoRascunho === (draft.guiaComplementarAceita || "");
   const faltaAceiteComplementar =
-    !ehParticular(draft) && (draft.procedimentoComplementar || []).length > 0 && !aceiteComplementar;
+    !ehParticular(draft) && assinaturaDoRascunho !== "" && !aceiteJaGravado && !aceiteComplementar;
 
   /**
    * A pergunta da analgesia, e o que ela passa a exigir.
@@ -1361,12 +1401,12 @@ export default function Home() {
   // Vale a resposta MOSTRADA, e não só a clicada.
   const faltaRespostaAnalgesia = perguntarAnalgesia && !respostaAnalgesia;
 
-  // Mexeu nos complementares — marcou outro, desmarcou um —, o aceite volta
-  // a valer nada: a guia que foi preenchida era para a lista de antes.
-  const codigosComplementares = (draft.procedimentoComplementar || []).map(codigoDo).join("|");
+  // Mexeu nos complementares — marcou outro, desmarcou um, trocou as horas —,
+  // o aceite DESTA SESSÃO volta a valer nada: a guia que foi preenchida era
+  // para a lista de antes. O aceite gravado é tratado acima, pela assinatura.
   useEffect(() => {
     setAceiteComplementar(false);
-  }, [codigosComplementares, status]);
+  }, [assinaturaDoRascunho, status]);
 
   // Saiu o parto do principal — desmarcado, apagado, trocado —, a resposta
   // deixa de valer. Um "sim" esquecido travaria o Salvar de um registro que já
@@ -1429,7 +1469,14 @@ export default function Home() {
       return;
     }
 
-    const payload = { ...draft, procedimentos };
+    // A assinatura do que foi confirmado vai junto. Sem lista, vai vazia —
+    // senão um complementar acrescentado depois herdaria a confirmação de
+    // uma lista que já não existe.
+    const payload = {
+      ...draft,
+      procedimentos,
+      guiaComplementarAceita: assinaturaDoRascunho,
+    };
 
     salvandoRef.current = true;
     setSalvando(true);
@@ -2647,30 +2694,37 @@ export default function Home() {
                     );
                   })}
                 </div>
-                {(draft.procedimentoComplementar || []).length > 0 && (
+                {assinaturaDoRascunho !== "" && (
                   /* O aviso piscando era ignorado de tanto aparecer: pisca
                      igual em todo registro com complementar, e o olho aprende
                      a não ver. O aceite explícito trava o Salvar até alguém de
-                     fato olhar — e volta a zero sempre que a lista de
-                     complementares muda, porque a guia preenchida era para a
-                     lista de antes. */
+                     fato olhar.
+
+                     Já confirmado, ele não pergunta de novo — só diz que está
+                     confirmado. Repetir a pergunta a cada edição devolveria o
+                     vício do aviso piscante, agora com uma caixa para marcar
+                     no automático. */
                   <div className="aviso-complementar" role="alert">
                     <span style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-                      <Icone nome="alerta" tamanho={20} style={{ color: "#7a5200", flexShrink: 0 }} />
+                      <Icone nome={aceiteJaGravado ? "check" : "alerta"} tamanho={20} style={{ color: "#7a5200", flexShrink: 0 }} />
                       <span style={{ fontSize: 14, color: "#4a3500", lineHeight: 1.4 }}>
                         Este registro tem procedimento complementar.
                       </span>
                     </span>
-                    <label style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
-                      <input
-                        type="checkbox"
-                        required
-                        checked={aceiteComplementar}
-                        onChange={(e) => setAceiteComplementar(e.target.checked)}
-                        style={{ width: 22, height: 22, flexShrink: 0, accentColor: "#1a1a1a" }}
-                      />
-                      <span style={{ fontSize: 15, fontWeight: 600 }}>Confirmo que preenchi a Guia Complementar</span>
-                    </label>
+                    {aceiteJaGravado ? (
+                      <span style={{ fontSize: 15, fontWeight: 600 }}>Guia Complementar já confirmada.</span>
+                    ) : (
+                      <label style={{ minHeight: 44, display: "flex", alignItems: "center", gap: 12, cursor: "pointer" }}>
+                        <input
+                          type="checkbox"
+                          required
+                          checked={aceiteComplementar}
+                          onChange={(e) => setAceiteComplementar(e.target.checked)}
+                          style={{ width: 22, height: 22, flexShrink: 0, accentColor: "#1a1a1a" }}
+                        />
+                        <span style={{ fontSize: 15, fontWeight: 600 }}>Confirmo que preenchi a Guia Complementar</span>
+                      </label>
+                    )}
                   </div>
                 )}
               </div>
