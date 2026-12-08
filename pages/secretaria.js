@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import * as XLSX from "xlsx";
 import {
   COLUNAS_OUTROS,
   COLUNA_EXECUTADO,
@@ -7,7 +6,7 @@ import {
   COLUNAS_UNIMED,
   valorDaColuna,
 } from "../lib/campos";
-import { ALVO, ESPACO, TEXTO, btnDiscreto, btnPrimary, inputStyle } from "../lib/estilo";
+import { ALVO, ESPACO, TEXTO, btnDiscreto, inputStyle } from "../lib/estilo";
 import { ordenarRegistros } from "../lib/ordem";
 import { aceitaVazio, estadoDe, foiExecutada, foiRecebido, opcoesDe } from "../lib/estados";
 import { CORES, PREFIXO_ARQUIVO, TITULO, corDoConvenio } from "../lib/marca";
@@ -43,6 +42,22 @@ import { formatarData } from "../lib/tempo";
  * de cada lista, porque `lib/campos.js` também o mantém de fora: ele é fixo
  * nas três, e repeti-lo em três listas seria três lugares para esquecer.
  */
+/**
+ * O SheetJS, buscado só quando alguém pede o arquivo.
+ *
+ * São 277 KB — mais de um terço de todo o JavaScript desta tela. Importado no
+ * topo, ele era baixado e compilado em TODA abertura, por causa de um botão
+ * que quase ninguém aperta. Como `import()` dentro da função, o empacotador o
+ * põe num pedaço separado, buscado no primeiro toque em exportar.
+ *
+ * O `mod.default || mod` é porque o pacote é CommonJS: dependendo de como o
+ * empacotador o enxerga, as funções vêm no `default` ou soltas no módulo.
+ */
+async function carregarXLSX() {
+  const mod = await import("xlsx");
+  return mod.default || mod;
+}
+
 const COLUNAS_DO_MODELO = {
   convenio: [COLUNA_EXECUTADO, ...COLUNAS_UNIMED],
   outros: [COLUNA_EXECUTADO, ...COLUNAS_OUTROS],
@@ -336,8 +351,9 @@ export default function Secretaria() {
     });
   }
 
-  function exportar() {
+  async function exportar() {
     if (visiveis.length === 0) return;
+    const XLSX = await carregarXLSX();
     const colunas = COLUNAS_DO_MODELO[modelo];
     const linhas = [
       colunas.map((c) => c.label),
