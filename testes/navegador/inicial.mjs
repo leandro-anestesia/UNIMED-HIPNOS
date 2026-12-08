@@ -2,7 +2,7 @@
  * A tela inicial: cabeçalho, folha de locais, memória do aparelho e os cortes
  * de confirmação.
  */
-import { abrir, escolherLocal } from "./app.mjs";
+import { abrir } from "./app.mjs";
 import { ok, fim } from "../ok.mjs";
 
 const { browser, p } = await abrir({ aoErrar: (e) => ok(`erro de página`, false, e) });

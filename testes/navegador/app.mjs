@@ -11,7 +11,13 @@ export const PIN = "111111";
 
 export async function abrir({ aparelho = "iPhone 15", aoErrar } = {}) {
   const browser = await chromium.launch();
-  const ctx = await browser.newContext({ ...devices[aparelho], baseURL: BASE });
+  const ctx = await browser.newContext({
+    ...devices[aparelho],
+    baseURL: BASE,
+    // Sem isto o Chromium recusa downloads e o evento nunca chega:
+    // a suíte `exportar` precisa dele para ver o .xlsx sair.
+    acceptDownloads: true,
+  });
   const p = await ctx.newPage();
   if (aoErrar) p.on("pageerror", (e) => aoErrar(String(e)));
 

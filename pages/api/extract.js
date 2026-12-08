@@ -1,4 +1,4 @@
-import { nomeCurtoDoConvenio, semCodigoNaFrente } from "../../lib/convenios";
+import { nomeDoConvenio } from "../../lib/convenios";
 import { IGNORADOS_POR_CODIGO, IGNORADOS_POR_TEXTO, semOsIgnorados } from "../../lib/procedimentos";
 import { semTratamento } from "../../lib/texto";
 import { exigir } from "../../lib/guarda";
@@ -132,16 +132,6 @@ Regras gerais:
 - Transcreva exatamente o que está escrito, inclusive em campos preenchidos à mão.
 - Não corrija o número da guia nem o da carteira: devolva os dígitos como estão na imagem.`;
 
-/**
- * O convênio como a equipe o chama: sem o código na frente e pelo nome curto.
- *
- * As duas regras moram em `lib/convenios.js`, porque não valem só para a foto:
- * o mesmo nome curto tem de sair quando alguém digita à mão ou corrige direto
- * na planilha, senão o cadastro junta três grafias do mesmo convênio.
- */
-function nomeDoConvenio(valor) {
-  return nomeCurtoDoConvenio(semCodigoNaFrente(valor));
-}
 
 export default async function handler(req, res) {
   // Sem acesso, nada. A conta da Anthropic é da equipe: quem descobrisse

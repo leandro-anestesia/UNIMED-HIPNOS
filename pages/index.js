@@ -16,11 +16,10 @@ import {
   inputStyle,
   rotulo,
 } from "../lib/estilo";
-import * as XLSX from "xlsx";
 import { normalizarTexto } from "../lib/texto";
 import { analisarGuia } from "../lib/guia";
 import { estadoDe, foiExecutada, opcoesDe, padraoDe, rotuloDe } from "../lib/estados";
-import { NOMES_DE_LOCAL, leituraDoLocal, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
+import { NOMES_DE_LOCAL, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
 import { ehDaVision, regrasDaVision } from "../lib/vision";
 import {
   osSoComplementares,
@@ -46,6 +45,7 @@ import {
   CAMPOS_DO_REGISTRO,
   CAMPOS_MANUAIS,
   CAMPOS_QUE_APRENDEM,
+  COLUNA_EXECUTADO,
   COLUNAS_OUTROS,
   COLUNAS_PARTICULAR,
   COLUNAS_UNIMED,
@@ -63,6 +63,23 @@ import {
   formatarData,
   horaDoRegistro,
 } from "../lib/tempo";
+
+/**
+ * O SheetJS, buscado só quando alguém pede o arquivo.
+ *
+ * São 277 KB — mais de um terço de todo o JavaScript desta tela. Importado no
+ * topo, ele era baixado e compilado em TODA abertura do app, em qualquer
+ * aparelho, por causa de um botão que quase ninguém aperta. Como `import()`
+ * dentro da função, o empacotador o põe num pedaço separado, buscado no
+ * primeiro toque em exportar e guardado daí em diante.
+ *
+ * O `mod.default || mod` é porque o pacote é CommonJS: dependendo de como o
+ * empacotador o enxerga, as funções vêm no `default` ou soltas no módulo.
+ */
+async function carregarXLSX() {
+  const mod = await import("xlsx");
+  return mod.default || mod;
+}
 
 const PROCEDIMENTOS_COMPLEMENTARES = [
   "31602339 - Bloqueio anestésico de plexo",
@@ -1797,18 +1814,19 @@ export default function Home() {
    * São três conferências diferentes, feitas com gente diferente, e as colunas
    * nem são as mesmas.
    */
-  function exportExcel() {
+  async function exportExcel() {
     if (entries.length === 0) return;
 
     const doModelo = (modelo) => entries.filter((e) => modeloDoRegistro(e) === modelo);
 
-    baixarAno(doModelo("convenio"), COLUNAS_UNIMED, PREFIXO_ARQUIVO);
-    baixarAno(doModelo("outros"), COLUNAS_OUTROS, `${PREFIXO_ARQUIVO}-outros-convenios`);
-    baixarAno(doModelo("particular"), COLUNAS_PARTICULAR, `${PREFIXO_ARQUIVO}-particular`);
+    await baixarAno(doModelo("convenio"), COLUNAS_UNIMED, PREFIXO_ARQUIVO);
+    await baixarAno(doModelo("outros"), COLUNAS_OUTROS, `${PREFIXO_ARQUIVO}-outros-convenios`);
+    await baixarAno(doModelo("particular"), COLUNAS_PARTICULAR, `${PREFIXO_ARQUIVO}-particular`);
   }
 
-  function baixarAno(registros, colunas, prefixo) {
+  async function baixarAno(registros, colunas, prefixo) {
     if (registros.length === 0) return;
+    const XLSX = await carregarXLSX();
 
     // O Executado abre a linha, como na planilha do Google; o resto sai da
     // lista de colunas daquele modelo, para os dois arquivos combinarem.
@@ -2060,19 +2078,6 @@ export default function Home() {
                 punha a mensagem num estado que não aparece, e o toque no botão
                 virava silêncio: pior do que um erro do servidor, porque não
                 diz nem que houve recusa. */}
-            {status === "idle" && errorMsg && (
-              <div style={{ padding: "12px 14px", borderRadius: 12, fontSize: TEXTO.apoio, color: CORES.avisoTinta, background: CORES.avisoFundo }}>
-                {errorMsg}
-              </div>
-            )}
-
-            {/* O recado de recusa, aqui na tela inicial.
-
-                `errorMsg` só tinha lugar dentro do cartão do mapa e do
-                formulário — telas que só existem DEPOIS de a leitura dar
-                certo. Um arquivo recusado antes disso (um PDF grande demais)
-                punha a mensagem num estado que não aparece, e o toque no botão
-                virava silêncio. */}
             {status === "idle" && errorMsg && (
               <div style={{ padding: "12px 14px", borderRadius: 12, fontSize: TEXTO.apoio, color: CORES.avisoTinta, background: CORES.avisoFundo }}>
                 {errorMsg}
@@ -3519,21 +3524,7 @@ export default function Home() {
   );
 }
 
-/**
- * O mesmo botão, porém numa pilha vertical.
- *
- * `btnPrimary` e `btnSecondary` nascem com `flex: 1` para dividir uma fileira.
- * Dentro de uma coluna, esse mesmo `flex` faria o botão esticar na vertical —
- * daí a troca por `0 0 auto`.
- */
-function btnEmpilhado(base) {
-  return { ...base, flex: "0 0 auto", width: "100%" };
-}
 
-/** O botão esmaecido enquanto não há local escolhido. */
-function semLocal(base, localAtivo) {
-  return localAtivo ? base : { ...base, opacity: 0.45, cursor: "default" };
-}
 
 /**
  * As três abas do app, na ordem em que aparecem no rodapé.

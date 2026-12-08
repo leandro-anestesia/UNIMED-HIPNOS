@@ -1,3 +1,4 @@
+import { emCaixaAlta } from "../../lib/campos";
 import { semOsIgnorados } from "../../lib/procedimentos";
 import { normalizarTexto, semTratamento } from "../../lib/texto";
 import { exigir } from "../../lib/guarda";
@@ -245,7 +246,7 @@ export default async function handler(req, res) {
         cirurgiao: semTratamento(p.cirurgiao),
         // Só a Vision escreve o olho em campo separado: nos outros mapas a
         // lateralidade já vem dentro do procedimento.
-        ...(daVision ? { olho: (p.olho || "").toString().trim().toUpperCase() } : {}),
+        ...(daVision ? { olho: emCaixaAlta(p.olho) } : {}),
         // A mesma regra da guia: internação, visita hospitalar e recém-nascido
         // são item do hospital, não ato anestésico, e não entram na lista.
         procedimentos: semOsIgnorados(p.procedimentos),
