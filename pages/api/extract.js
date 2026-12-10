@@ -3,6 +3,7 @@ import { IGNORADOS_POR_CODIGO, IGNORADOS_POR_TEXTO, semOsIgnorados } from "../..
 import { semTratamento } from "../../lib/texto";
 import { exigir } from "../../lib/guarda";
 import { textoDaResposta } from "../../lib/resposta-da-ia";
+import { respostaDaLeitura } from "../../lib/leitura";
 
 export const config = {
   api: {
@@ -38,8 +39,33 @@ export const config = {
  * impresso no alto, e sim quem carimbou no pé da folha. A data é ignorada de
  * propósito: a equipe lança no dia, e a folha traz datas de solicitação e de
  * atendimento que não são a da anestesia.
+ *
+ * Antes dos quatro vem uma TRIAGEM BINÁRIA: uma tabela de vários pacientes é o
+ * MAPA CIRÚRGICO, e aí a instrução não lê nada — devolve `{"tipo":"mapa"}` e
+ * para. Está aqui porque o colega não tem de saber o que está segurando: ele
+ * fotografa, e quem classifica é a leitura. Sem essa saída, o reconhecimento
+ * mandava escolher entre quatro documentos e não tinha "nenhum dos quatro" —
+ * então um mapa com vinte pacientes voltava como UM paciente, montado da
+ * primeira linha, e os outros dezenove sumiam sem erro nenhum na tela. Quem
+ * reage à resposta é `lib/leitura.js`, reenviando o mesmo arquivo para a
+ * leitura de mapa.
+ *
+ * Por que triagem binária, e não um quinto item na lista: com cinco opções de
+ * uma vez, o modelo pesava as cinco em TODA foto, e a leitura da guia — que é
+ * o caminho de quase todo lançamento — ficou perceptivelmente mais lenta. Um
+ * mapa se reconhece de relance, pela forma da folha; não precisa ser comparado
+ * com uma guia TISS para ser descartado. Primeiro a pergunta barata, depois a
+ * cara.
  */
-const PROMPT = `Esta foto é de UM de quatro documentos. Reconheça qual antes de ler:
+const PROMPT = `ANTES DE LER QUALQUER COISA, olhe só a FORMA da folha, de relance:
+
+É uma TABELA com VÁRIOS pacientes, uma linha por pessoa? Então é o MAPA CIRÚRGICO (a agenda do dia). NÃO LEIA NADA. Responda só isto, exatamente assim, e pare:
+
+{ "tipo": "mapa" }
+
+Nada mais: nenhum paciente, nenhum campo, nenhuma das chaves listadas adiante. Quem lê o mapa é outra instrução, feita para ele. Ler o mapa aqui devolveria UM paciente de uma folha que tem vários, e os outros seriam perdidos sem ninguém ser avisado.
+
+Se a folha é de UM paciente só, siga. Ela é UM de quatro documentos; reconheça qual antes de ler:
 
 (A) uma GUIA de convênio no padrão TISS — em geral a "Guia de Solicitação de Internação" da Unimed, folha grande com os campos numerados;
 (B) uma ETIQUETA de paciente impressa pela clínica — um retângulo pequeno, com o nome da clínica no alto e poucas linhas rotuladas ("CLIENTE:", "DATA NASC:", "DATA ATENDIMENTO:", "CONVÊNIO:", "CIRURGIÃO:"), e o procedimento solto embaixo; ou
@@ -207,17 +233,9 @@ export default async function handler(req, res) {
     // leitura acima pede a mesma coisa, montada da mesma lista, e esta aqui vale
     // mesmo quando o modelo traz a linha assim mesmo. A lista mora em lib/
     // porque a leitura do mapa cirúrgico usa a mesma.
-    const procedimentos = semOsIgnorados(parsed.procedimentos);
-
-    return res.status(200).json({
-      atendimento: (parsed.atendimento || "").toString().trim(),
-      paciente: parsed.paciente || "",
-      convenio: nomeDoConvenio(parsed.convenio),
-      nGuia: parsed.nGuia || "",
-      nCarteira: parsed.nCarteira || "",
-      cirurgiao: semTratamento(parsed.cirurgiao),
-      procedimentos,
-    });
+    return res
+      .status(200)
+      .json(respostaDaLeitura(parsed, { semOsIgnorados, nomeDoConvenio, semTratamento }));
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: err.message || "Erro desconhecido ao processar imagem" });
