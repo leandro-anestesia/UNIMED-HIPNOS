@@ -1,5 +1,9 @@
 /**
- * A leitura do mapa aceita PDF, além de foto — e o erro chega à tela.
+ * O caminho do PDF: o seletor abre só arquivos, o PDF sobe inteiro, e o erro
+ * chega à tela.
+ *
+ * Foto não entra mais por aqui — a câmera e a galeria reconhecem o mapa
+ * sozinhas. Este botão existe para o que a câmera não consegue produzir.
  *
  * A chamada à Anthropic é interceptada: o que importa aqui é o que o app
  * MANDA, e não gastar leitura de verdade no modelo.
@@ -14,9 +18,15 @@ await escolherLocal(p, "OFTALMO NOVA CAMPINAS"); // um local de mapa
 const aceita = await p.evaluate(() =>
   [...document.querySelectorAll('input[type="file"]')].map((i) => i.getAttribute("accept"))
 );
-ok("o seletor do mapa aceita PDF", aceita.some((a) => (a || "").includes("application/pdf")), JSON.stringify(aceita));
-ok("  e continua aceitando foto",
-  aceita.some((a) => (a || "").includes("application/pdf") && a.includes("image/")), JSON.stringify(aceita));
+ok("o seletor do mapa aceita PDF", aceita.includes("application/pdf"), JSON.stringify(aceita));
+// E SÓ PDF, de propósito: com imagem na lista o iPhone abre a folha de opções
+// em vez de ir direto aos arquivos. Foto já tem dois caminhos próprios — a
+// câmera e a galeria —, e os dois reconhecem o mapa sozinhos.
+ok(
+  "  e só PDF, para o iPhone ir direto aos arquivos",
+  !aceita.some((a) => (a || "").includes("application/pdf") && a.includes("image/")),
+  JSON.stringify(aceita)
+);
 
 // Um PDF de uma página, mínimo e válido. Nada de paciente: inventado aqui.
 const pdf = Buffer.from(

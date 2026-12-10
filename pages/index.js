@@ -21,6 +21,7 @@ import { analisarGuia } from "../lib/guia";
 import { estadoDe, foiExecutada, opcoesDe, padraoDe, rotuloDe } from "../lib/estados";
 import { NOMES_DE_LOCAL, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
 import { ehDaVision, regrasDaVision } from "../lib/vision";
+import { camposDaGuia, ehMapaNaFoto } from "../lib/leitura";
 import {
   osSoComplementares,
   recadoDoSoComplementar,
@@ -419,9 +420,6 @@ function dataPorExtenso() {
  */
 const MAIOR_PDF = 3 * 1024 * 1024;
 
-/** O que o seletor do mapa abre: foto OU a agenda em PDF. */
-const TIPOS_DO_MAPA = "image/*,application/pdf";
-
 /**
  * O arquivo em base64, inteiro e sem passar por canvas.
  *
@@ -481,7 +479,7 @@ export default function Home() {
   // Qual leitura está em curso. O aviso de espera dizia "Lendo a guia…" nos
   // dois casos, porque `status` só sabe que está lendo, não o quê: quem
   // fotografava o mapa da clínica lia que o app estava lendo uma guia.
-  const [lendo, setLendo] = useState("guia"); // guia | mapa | mapa-pdf
+  const [lendo, setLendo] = useState("guia"); // guia | mapa | mapa-pdf | mapa-na-foto
   // "Confirmo que preenchi a guia complementar": o complementar só é pago com
   // a guia própria, e o aviso piscando era ignorado de tanto aparecer. Um
   // aceite explícito trava o Salvar até alguém de fato olhar.
@@ -964,7 +962,24 @@ export default function Home() {
   async function handleMapa(e) {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
+    try {
+      await lerMapa(file);
+    } finally {
+      if (mapaInputRef.current) mapaInputRef.current.value = "";
+    }
+  }
 
+  /**
+   * A leitura do mapa, a partir do arquivo.
+   *
+   * Separada do `onChange` porque agora tem DOIS caminhos de entrada: o botão
+   * do PDF, e a foto que a leitura de guia reconheceu como mapa e reenviou. O
+   * segundo não tem `<input>` nenhum para ler — tem um `File` na mão.
+   *
+   * `reconhecido` só muda o que a tela de espera diz: quem caiu aqui sem ter
+   * pedido merece saber por quê.
+   */
+  async function lerMapa(file, { reconhecido = false } = {}) {
     // A agenda da clínica sai do sistema em PDF. Antes, só foto: quem tinha o
     // PDF na mão precisava imprimir para fotografar, ou abrir e dar print na
     // tela — duas voltas para chegar ao mesmo lugar, e com pior leitura.
@@ -977,12 +992,12 @@ export default function Home() {
         `Este PDF tem ${(file.size / 1024 / 1024).toFixed(1)} MB e o limite é ` +
           `${MAIOR_PDF / 1024 / 1024} MB. Se ele for digitalizado, fotografar a folha funciona e costuma ler igual.`
       );
-      if (mapaInputRef.current) mapaInputRef.current.value = "";
+      setStatus("idle");
       return;
     }
 
     setErrorMsg("");
-    setLendo(ehPdf ? "mapa-pdf" : "mapa");
+    setLendo(ehPdf ? "mapa-pdf" : reconhecido ? "mapa-na-foto" : "mapa");
     setStatus("extracting");
     try {
       // O PDF vai inteiro; a foto continua encolhendo antes de subir.
@@ -1062,8 +1077,6 @@ export default function Home() {
       console.error(err);
       setErrorMsg("Não consegui ler o mapa (" + (err.message || "erro") + ").");
       setStatus("idle");
-    } finally {
-      if (mapaInputRef.current) mapaInputRef.current.value = "";
     }
   }
 
@@ -1209,13 +1222,30 @@ export default function Home() {
       const respostaDaLeitura = await r.json();
       if (!r.ok) throw new Error(respostaDaLeitura.error || "Falha na extração");
 
-      // A leitura não devolve mais data: nenhum dos documentos tem data
-      // confiável para isto. A guia e a etiqueta trazem a data da solicitação
-      // ou do atendimento, quase sempre anterior ao procedimento, e usá-las
-      // jogava o lançamento para o mês errado. `data` ainda é desestruturada
-      // para o caso de um aparelho continuar com a versão anterior do app em
-      // cache: assim ela não se espalha no rascunho.
-      const { data: _dataIgnorada, ...parsed } = respostaDaLeitura;
+      // A foto era o mapa do dia, e não a guia de um paciente.
+      //
+      // Ninguém precisa ter acertado o botão: o MESMO arquivo segue para a
+      // leitura de mapa, sozinho. Era aqui que se perdia um mapa inteiro —
+      // sem esta saída, a instrução da guia era obrigada a escolher entre os
+      // quatro documentos que conhecia e devolvia UM paciente, montado da
+      // primeira linha, sem erro nenhum na tela.
+      if (ehMapaNaFoto(respostaDaLeitura)) {
+        // A prévia é da tela de conferência de UM paciente, e no mapa não tem
+        // onde aparecer. Deixá-la aqui faria `temTrabalhoNaoSalvo` julgar o app
+        // ocupado para sempre, e o recarregamento de fundo nunca mais rodaria.
+        setImagePreview(null);
+        await lerMapa(file, { reconhecido: true });
+        return;
+      }
+
+      // As chaves de controle ficam fora do rascunho. `tipo` é a resposta do
+      // reconhecimento. `data` é a data lida do documento, e a leitura não a
+      // devolve mais: nenhum documento tem data confiável para isto — a guia e
+      // a etiqueta trazem a data da solicitação ou do atendimento, quase sempre
+      // anterior ao procedimento, e usá-las jogava o lançamento para o mês
+      // errado. Continua sendo descartada aqui para o caso de um aparelho estar
+      // com a versão anterior do app em cache.
+      const parsed = camposDaGuia(respostaDaLeitura);
 
       // A guia às vezes chega sem o último dígito: completa já aqui, que é o
       // momento do "lançar a guia", e mostra o que aconteceu. Só na Unimed: o
@@ -2101,7 +2131,16 @@ export default function Home() {
                 <span className="inicio-foto-icone">
                   <Icone nome="camera" tamanho={28} />
                 </span>
-                <span style={{ fontSize: 17, fontWeight: 600, flex: 1, minWidth: 0 }}>Fotografar guia ou etiqueta</span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: "block", fontSize: 17, fontWeight: 600 }}>Fotografar</span>
+                  {/* A linha de baixo não é enfeite: é como quem já usava o app
+                      descobre que este botão passou a aceitar o mapa. Sem ela a
+                      mudança é invisível para quem aprendeu que aqui era "a
+                      guia", e o colega continuaria procurando o botão do mapa. */}
+                  <span style={{ display: "block", fontSize: 13, fontWeight: 400, opacity: 0.75, marginTop: 2 }}>
+                    Guia, etiqueta ou mapa cirúrgico
+                  </span>
+                </span>
               </button>
 
               <div className="inicio-blocos">
@@ -2121,7 +2160,7 @@ export default function Home() {
                   disabled={!podeLancar}
                 >
                   <span className="inicio-bloco-icone"><Icone nome="mapa" /></span>
-                  Mapa cirúrgico
+                  Mapa em PDF
                 </button>
                 <button type="button" className="inicio-bloco" onClick={startManual} disabled={!podeLancar}>
                   <span className="inicio-bloco-icone"><Icone nome="lapis" /></span>
@@ -2150,7 +2189,11 @@ export default function Home() {
 
         {status === "extracting" && (
           <div style={{ padding: 24, borderRadius: 8, border: `1px solid ${CORES.principal}`, background: CORES.clara, textAlign: "center", fontSize: TEXTO.apoio }}>
-            {lendo === "guia" ? "Lendo a guia…" : "Lendo o mapa cirúrgico…"}
+            {lendo === "guia"
+              ? "Lendo a guia…"
+              : lendo === "mapa-na-foto"
+              ? "É um mapa cirúrgico. Lendo o mapa…"
+              : "Lendo o mapa cirúrgico…"}
             {/* Um PDF de várias páginas leva bem mais tempo que uma foto. Sem
                 dizer isso, a espera parece travamento e o dedo volta ao botão
                 — o que recomeça a leitura e paga duas vezes. */}
@@ -2164,7 +2207,7 @@ export default function Home() {
 
         <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" onChange={handleFile} style={{ display: "none" }} />
         <input ref={galleryInputRef} type="file" accept="image/*" onChange={handleFile} style={{ display: "none" }} />
-        <input ref={mapaInputRef} type="file" accept={TIPOS_DO_MAPA} onChange={handleMapa} style={{ display: "none" }} />
+        <input ref={mapaInputRef} type="file" accept="application/pdf" onChange={handleMapa} style={{ display: "none" }} />
 
         {status === "mapa" && mapa && (
           <div style={{ border: `1px solid ${CORES.borda}`, borderRadius: 8, background: "white", overflow: "hidden" }}>

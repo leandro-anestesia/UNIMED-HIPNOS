@@ -60,7 +60,7 @@ await p.evaluate(() =>
 await p.reload({ waitUntil: "networkidle" });
 await p.waitForTimeout(2300);
 ok("escolha velha pede confirmação", (await p.getByText(/Novo dia\. Ainda está em/).count()) === 1);
-const fotografar = p.getByRole("button", { name: /Fotografar guia ou etiqueta/ });
+const fotografar = p.getByRole("button", { name: /^Fotografar/ });
 ok("  e os lançamentos esperam", await fotografar.isDisabled());
 await p.getByRole("button", { name: /^Confirmar$/ }).click();
 await p.waitForTimeout(700);
