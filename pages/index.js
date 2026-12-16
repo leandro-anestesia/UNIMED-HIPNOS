@@ -1896,7 +1896,7 @@ export default function Home() {
   }
 
   return (
-    <div style={{ minHeight: "100vh", background: CORES.fundo, color: CORES.tinta, paddingBottom: `calc(${ALTURA_DA_BARRA + ESPACO[4]}px + env(safe-area-inset-bottom))` }}>
+    <div style={{ minHeight: "100vh", background: CORES.fundo, color: CORES.tinta, paddingBottom: `calc(${ALTURA_DA_BARRA}px + ${ESPACO[4]} + env(safe-area-inset-bottom))` }}>
       {/* A atualização em segundo plano, na volta ao app.
 
           Três pixels no topo, e nada mais: a lista continua na tela e
@@ -2873,7 +2873,10 @@ export default function Home() {
                 zIndex: 20,
                 background: CORES.fundo,
                 paddingTop: ESPACO[2],
-                marginTop: -ESPACO[2],
+                // `calc(-1 * …)` e não `-ESPACO[2]`: a medida é o texto
+                // "var(--espaco-2)", e o menos na frente dela dá NaN — a regra
+                // sai do estilo e a faixa fica 8px mais baixa do que devia.
+                marginTop: `calc(-1 * ${ESPACO[2]})`,
                 borderBottom: `1px solid ${CORES.bordaSuave}`,
                 marginBottom: ESPACO[3],
               }}
@@ -3452,7 +3455,7 @@ export default function Home() {
             left: ESPACO[3],
             right: ESPACO[3],
             // Acima da barra de abas, nunca por cima dela.
-            bottom: `calc(${ALTURA_DA_BARRA + ESPACO[2]}px + env(safe-area-inset-bottom))`,
+            bottom: `calc(${ALTURA_DA_BARRA}px + ${ESPACO[2]} + env(safe-area-inset-bottom))`,
             zIndex: 60,
             display: "flex",
             alignItems: "flex-start",
