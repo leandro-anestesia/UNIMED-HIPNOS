@@ -22,6 +22,7 @@ import { estadoDe, foiExecutada, opcoesDe, padraoDe, rotuloDe } from "../lib/est
 import { NOMES_DE_LOCAL, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
 import { ehDaVision, regrasDaVision } from "../lib/vision";
 import { camposDaGuia, ehMapaNaFoto } from "../lib/leitura";
+import { faltasDoMapa } from "../lib/mapa";
 import {
   osSoComplementares,
   recadoDoSoComplementar,
@@ -157,6 +158,19 @@ const SO_HOJE = "hoje";
  * espalhados, mudar a barra deixava o aviso encostando nela.
  */
 const ALTURA_DA_BARRA = 76;
+
+/**
+ * O campo de uma falta do mapa, enquanto ela existe.
+ *
+ * Vazio, veste a cor do contador de faltas: é o que liga o "2 sem cirurgião"
+ * lá de cima às linhas que o olho precisa achar rolando. Preenchido, volta ao
+ * normal, e a volta ao normal é o aviso de que aquela acabou.
+ */
+function estiloDoQueFalta(valor) {
+  const base = { ...inputStyle, fontSize: TEXTO.apoio };
+  if ((valor || "").toString().trim()) return base;
+  return { ...base, border: `1px solid ${CORES.avisoTinta}`, background: CORES.avisoFundo };
+}
 
 /** O filtro de local da lista, quando nenhum está escolhido. */
 const TODOS_OS_LOCAIS = "todos";
@@ -1039,6 +1053,12 @@ export default function Home() {
         ...p,
         jaLancado: jaExiste(p.paciente, data, p.procedimentos),
         incluido: !jaExiste(p.paciente, data, p.procedimentos),
+        // O que a folha não trouxe ganha campo aberto na própria linha. A marca
+        // é posta AQUI, na leitura, e não recalculada depois: se o campo
+        // aparecesse por "está vazio agora", ele sumiria na primeira letra
+        // digitada, no meio da palavra.
+        pedeCirurgiao: !(p.cirurgiao || "").trim(),
+        pedeConvenio: !(p.convenio || "").trim(),
       }));
 
       if (linhas.length === 0) {
@@ -1099,6 +1119,10 @@ export default function Home() {
       linhas: m.linhas.map((l, i) => (i === indice ? { ...l, ...patch } : l)),
     }));
   }
+
+  // O que falta nas linhas MARCADAS. O contador cai sozinho conforme a pessoa
+  // preenche, porque conta campo vazio e não a marca posta na leitura.
+  const faltasNoMapa = mapa ? faltasDoMapa(mapa.linhas) : { cirurgiao: 0, convenio: 0 };
 
   /** Salva os pacientes marcados do mapa, todos de uma vez. */
   async function salvarMapa() {
@@ -2244,6 +2268,38 @@ export default function Home() {
               </Field>
             </div>
 
+            {/* O que falta, contado.
+
+                Aparece só quando falta algo: em mapa completo seria ruído. O
+                contador existe porque mapa longo não se confere rolando — a
+                pessoa merece saber o tamanho do serviço antes de descer vinte
+                linhas. Quem preenche é ela, linha a linha, no campo que abre
+                na própria linha.
+
+                NÃO trava o lançamento. Nem sempre a folha traz essas duas
+                coisas, e travar ensinaria a digitar qualquer coisa para passar
+                — aí o dado fica errado em vez de vazio, e errado ninguém pega.
+                Quem pega o vazio é a conferência. */}
+            {(faltasNoMapa.cirurgiao > 0 || faltasNoMapa.convenio > 0) && (
+              <div
+                style={{
+                  padding: `${ESPACO[3]} 16px`,
+                  borderBottom: `1px solid ${CORES.borda}`,
+                  background: CORES.avisoFundo,
+                  fontSize: TEXTO.apoio,
+                  fontWeight: 600,
+                  color: CORES.avisoTinta,
+                }}
+              >
+                {[
+                  faltasNoMapa.cirurgiao > 0 ? `${faltasNoMapa.cirurgiao} sem cirurgião` : "",
+                  faltasNoMapa.convenio > 0 ? `${faltasNoMapa.convenio} sem convênio` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </div>
+            )}
+
             <div style={{ display: "flex", flexDirection: "column" }}>
               {mapa.linhas.map((l, i) => (
                 <div
@@ -2284,6 +2340,44 @@ export default function Home() {
                       }
                       placeholder="Procedimento"
                     />
+
+                    {/* O que a folha não trouxe, aberto aqui para digitar.
+
+                        Autocompletar do cadastro, e não campo solto: nome
+                        escrito torto entra no cadastro como um convênio novo, e
+                        é isso que `lib/convenios.js` existe para impedir.
+
+                        Enquanto vazio, o campo usa a MESMA cor do contador lá
+                        em cima — é o que liga os dois e deixa o olho achar as
+                        faltas rolando vinte linhas. Preenchido, volta ao normal
+                        sozinho, e isso é o aviso de que aquela acabou.
+
+                        Não é a cor de erro, de propósito: a folha não ter
+                        trazido o cirurgião não é erro de quem está lançando, e
+                        não impede o lançamento. */}
+                    {l.pedeCirurgiao && (
+                      <div style={{ marginTop: 4 }}>
+                        <AutocompleteInput
+                          value={l.cirurgiao || ""}
+                          onChange={(v) => atualizarLinha(i, { cirurgiao: v.toUpperCase() })}
+                          options={cadastros.cirurgioes || []}
+                          placeholder="Cirurgião"
+                          estilo={estiloDoQueFalta(l.cirurgiao)}
+                        />
+                      </div>
+                    )}
+                    {l.pedeConvenio && (
+                      <div style={{ marginTop: 4 }}>
+                        <AutocompleteInput
+                          value={l.convenio || ""}
+                          onChange={(v) => atualizarLinha(i, { convenio: v.toUpperCase() })}
+                          options={cadastros.convenios || []}
+                          placeholder="Convênio"
+                          estilo={estiloDoQueFalta(l.convenio)}
+                        />
+                      </div>
+                    )}
+
                     <div style={{ fontSize: TEXTO.miudo, color: CORES.suave, marginTop: 4 }}>
                       {[
                         l.hora,
