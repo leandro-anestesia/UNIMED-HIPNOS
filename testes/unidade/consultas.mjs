@@ -15,10 +15,13 @@ import {
   comOValorDaConsulta,
   CONVENIOS_DA_CONSULTA,
   convenioDaConsulta,
+  linhaDaConsulta,
   PROCEDIMENTO_DA_CONSULTA,
   procedimentoDaConsulta,
+  semOsRecadosDaAgenda,
   VALOR_DA_CONSULTA_PARTICULAR,
 } from "../../lib/consultas.js";
+import { ehRecado } from "../../pages/api/extract-mapa.js";
 import { ehLocalDeConsulta, NOMES_DE_LOCAL } from "../../lib/locais.js";
 import { faltasDoMapa } from "../../lib/mapa.js";
 import { ok, fim } from "../ok.mjs";
@@ -66,6 +69,94 @@ ok("outra operadora vira OUTROS", convenioDaConsulta("NOTRE DAME INTERMEDICA") =
 // preenchido antes de lançar, e chutar OUTROS aqui tiraria essa chance.
 ok("em branco fica em branco", convenioDaConsulta("") === "");
 ok("  e nulo também", convenioDaConsulta(null) === "");
+
+/* ── Os recados que a secretaria escreve no nome ─────────────────────────── */
+
+// Os nomes abaixo são inventados. Os RECADOS são os da folha real.
+
+// O código colado no fim, nas três formas que a agenda traz.
+ok('tira "EX GUIAOK"', semOsRecadosDaAgenda("FULANA DE TAL EX GUIAOK") === "FULANA DE TAL",
+  semOsRecadosDaAgenda("FULANA DE TAL EX GUIAOK"));
+ok('  e "EXOKGUIA"', semOsRecadosDaAgenda("BETA DE SOUZA EXOKGUIA") === "BETA DE SOUZA",
+  semOsRecadosDaAgenda("BETA DE SOUZA EXOKGUIA"));
+ok('  e "EXOKGUIAOK"', semOsRecadosDaAgenda("GAMA DE TAL EXOKGUIAOK") === "GAMA DE TAL",
+  semOsRecadosDaAgenda("GAMA DE TAL EXOKGUIAOK"));
+ok("  e em minúsculo também", semOsRecadosDaAgenda("GAMA DE TAL exokguiaok") === "GAMA DE TAL",
+  semOsRecadosDaAgenda("GAMA DE TAL exokguiaok"));
+
+// O horário entre parênteses, no meio do nome.
+ok("tira o horário entre parênteses",
+  semOsRecadosDaAgenda("JULIANA CRUZERA (14:00)") === "JULIANA CRUZERA",
+  semOsRecadosDaAgenda("JULIANA CRUZERA (14:00)"));
+ok("  e os dois recados juntos",
+  semOsRecadosDaAgenda("DELTA DE TAL (16:20) EX GUIAOK") === "DELTA DE TAL",
+  semOsRecadosDaAgenda("DELTA DE TAL (16:20) EX GUIAOK"));
+
+// Nome limpo não é tocado.
+ok("nome sem recado fica igual",
+  semOsRecadosDaAgenda("EPSILON DE TAL") === "EPSILON DE TAL",
+  semOsRecadosDaAgenda("EPSILON DE TAL"));
+
+// E — o que mais importa — sobrenome de verdade não é comido. Os três começam
+// com um dos pedaços, ou o contêm, e nenhum pode ser cortado.
+for (const nome of ["IVAN ALEX", "BETA EXPEDITO", "GAMA OKAMOTO", "DELTA GUIANA"]) {
+  ok(`  e "${nome}" continua inteiro`, semOsRecadosDaAgenda(nome) === nome, semOsRecadosDaAgenda(nome));
+}
+
+// Nome vazio é pior do que nome com recado: some da lista e ninguém procura o
+// que não vê.
+ok("se o corte levar tudo, devolve o que veio",
+  semOsRecadosDaAgenda("EX GUIAOK") === "EX GUIAOK", semOsRecadosDaAgenda("EX GUIAOK"));
+ok("  e vazio continua vazio", semOsRecadosDaAgenda("") === "" && semOsRecadosDaAgenda(null) === "");
+
+/* ── O horário no nome fazia a paciente sumir ────────────────────────────── */
+
+// A segunda tranca da leitura joga fora toda linha cujo nome tenha número — é
+// assim que ela reconhece recado ("DR FABIO AS 13:00"). Com o horário da
+// secretaria colado no nome, a paciente era descartada CALADA: não aparecia na
+// lista, e ninguém tinha como notar a falta.
+const comHorarioNoNome = "DELTA DE TAL (16:20) EX GUIAOK";
+ok("o nome sujo era jogado fora pela tranca", ehRecado({ paciente: comHorarioNoNome }) === true);
+ok("  e limpo, a paciente passa",
+  ehRecado({ paciente: semOsRecadosDaAgenda(comHorarioNoNome) }) === false,
+  semOsRecadosDaAgenda(comHorarioNoNome));
+
+// E a tranca continua fazendo o que ela existe para fazer.
+ok("o recado de verdade continua sendo jogado fora",
+  ehRecado({ paciente: "DR FABIO AS 13:00" }) === true);
+ok("  e o horário vago também", ehRecado({ paciente: "HORARIO VAGO" }) === true);
+
+/* ── A linha pronta que a leitura devolve ────────────────────────────────── */
+
+// Presa inteira aqui porque a suíte de navegador intercepta a rede e fica
+// DEPOIS da rota: um erro de montagem passaria por ela sem ser visto. Já
+// aconteceu uma vez, com a resposta da guia.
+const lida = {
+  hora: "15:00",
+  paciente: "DELTA DE TAL (16:20) EX GUIAOK",
+  convenio: "UNIMED (PART)",
+  // A folha pode trazer o que quiser nestes; a consulta não os tem.
+  cirurgiao: "JULIANA CRUZERA",
+  nGuia: "2728437876",
+  procedimentos: ["FACO + LIO OD"],
+};
+ok("a linha sai limpa e no vocabulário do app",
+  JSON.stringify(linhaDaConsulta(lida)) ===
+    JSON.stringify({
+      hora: "15:00",
+      paciente: "DELTA DE TAL",
+      convenio: "UNIMED",
+      nGuia: "",
+      cirurgiao: "",
+      procedimentos: ["CONSULTA"],
+    }),
+  JSON.stringify(linhaDaConsulta(lida)));
+
+// Linha vazia não quebra, e sai com o procedimento mesmo assim.
+ok("  e linha vazia não quebra",
+  JSON.stringify(linhaDaConsulta()) ===
+    JSON.stringify({ hora: "", paciente: "", convenio: "", nGuia: "", cirurgiao: "", procedimentos: ["CONSULTA"] }),
+  JSON.stringify(linhaDaConsulta()));
 
 /* ── O procedimento que o app escreve ────────────────────────────────────── */
 
