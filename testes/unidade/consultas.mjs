@@ -12,10 +12,12 @@
  */
 import { CAMPOS_DO_REGISTRO } from "../../lib/campos.js";
 import {
+  comOValorDaConsulta,
   CONVENIOS_DA_CONSULTA,
   convenioDaConsulta,
   PROCEDIMENTO_DA_CONSULTA,
   procedimentoDaConsulta,
+  VALOR_DA_CONSULTA_PARTICULAR,
 } from "../../lib/consultas.js";
 import { ehLocalDeConsulta, NOMES_DE_LOCAL } from "../../lib/locais.js";
 import { faltasDoMapa } from "../../lib/mapa.js";
@@ -71,6 +73,50 @@ ok("o procedimento é CONSULTA", PROCEDIMENTO_DA_CONSULTA === "CONSULTA", PROCED
 ok("  e vem marcado",
   JSON.stringify(procedimentoDaConsulta()) === '[{"descricao":"CONSULTA","incluido":true}]',
   JSON.stringify(procedimentoDaConsulta()));
+
+/* ── O valor combinado da consulta particular ────────────────────────────── */
+
+ok("a consulta particular custa 200", VALOR_DA_CONSULTA_PARTICULAR === 200,
+  String(VALOR_DA_CONSULTA_PARTICULAR));
+
+const particular = comOValorDaConsulta({ convenio: "PARTICULAR", valor: "" });
+ok("  e o campo nasce com ele", particular.valor === 200, String(particular.valor));
+
+// Só o particular: na consulta da Unimed e na de outros convênios não há o que
+// acertar com o paciente, e um valor ali seria número inventado.
+ok("a consulta da Unimed não ganha valor",
+  comOValorDaConsulta({ convenio: "UNIMED", valor: "" }).valor === "",
+  JSON.stringify(comOValorDaConsulta({ convenio: "UNIMED", valor: "" })));
+ok("  nem a de outros convênios",
+  comOValorDaConsulta({ convenio: "OUTROS", valor: "" }).valor === "",
+  String(comOValorDaConsulta({ convenio: "OUTROS", valor: "" }).valor));
+ok("  nem a que está sem convênio",
+  comOValorDaConsulta({ convenio: "", valor: "" }).valor === "",
+  String(comOValorDaConsulta({ convenio: "", valor: "" }).valor));
+
+// É padrão, não trava: valor já escrito é valor que alguém decidiu, e
+// sobrescrevê-lo seria apagar a decisão.
+ok("valor já escrito não é sobrescrito",
+  comOValorDaConsulta({ convenio: "PARTICULAR", valor: 350 }).valor === 350,
+  String(comOValorDaConsulta({ convenio: "PARTICULAR", valor: 350 }).valor));
+
+// Inclusive o zero, que é uma decisão: consulta de cortesia.
+ok("  nem quando o valor é zero",
+  comOValorDaConsulta({ convenio: "PARTICULAR", valor: 0 }).valor === 0,
+  String(comOValorDaConsulta({ convenio: "PARTICULAR", valor: 0 }).valor));
+
+// Campo que nunca existiu conta como vazio: é o caso da linha da agenda, que
+// não tem campo de valor nenhum até aqui.
+ok("linha da agenda, sem campo de valor, ganha o padrão",
+  comOValorDaConsulta({ convenio: "PARTICULAR" }).valor === 200,
+  String(comOValorDaConsulta({ convenio: "PARTICULAR" }).valor));
+
+// O resto da linha não pode ser mexido.
+const linhaDaAgenda = { hora: "17:15", paciente: "GAMA DE TAL", convenio: "PARTICULAR", valor: "" };
+ok("  e o resto da linha fica como estava",
+  JSON.stringify(comOValorDaConsulta(linhaDaAgenda)) ===
+    '{"hora":"17:15","paciente":"GAMA DE TAL","convenio":"PARTICULAR","valor":200}',
+  JSON.stringify(comOValorDaConsulta(linhaDaAgenda)));
 
 /* ── Quais campos somem ──────────────────────────────────────────────────── */
 

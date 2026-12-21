@@ -21,9 +21,11 @@ import { analisarGuia } from "../lib/guia";
 import { estadoDe, foiExecutada, opcoesDe, padraoDe, rotuloDe } from "../lib/estados";
 import { ehLocalDeConsulta, NOMES_DE_LOCAL, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
 import {
+  comOValorDaConsulta,
   CONVENIOS_DA_CONSULTA,
   procedimentoDaConsulta,
   PROCEDIMENTO_DA_CONSULTA,
+  VALOR_DA_CONSULTA_PARTICULAR,
 } from "../lib/consultas";
 import { ehDaVision, regrasDaVision } from "../lib/vision";
 import { camposDaGuia, ehMapaNaFoto } from "../lib/leitura";
@@ -312,21 +314,27 @@ function marcados(linhas) {
 const CADASTROS_VAZIOS = Object.fromEntries(TIPOS_DE_CADASTRO.map((t) => [t, []]));
 
 /**
- * O rascunho que nasce num local de consulta já nasce com o procedimento.
+ * O rascunho que nasce num local de consulta já nasce preenchido no que é fixo.
  *
- * O procedimento da consulta é um só e quem o escreve é o app
+ * Duas coisas. O PROCEDIMENTO: é um só e quem o escreve é o app
  * (`lib/consultas.js`), porque o servidor recusa registro sem procedimento. A
  * lista some da tela nesse local, então ela tem de chegar preenchida — senão o
  * Salvar recusa pedindo um procedimento que não está em campo nenhum, e quem
- * lança não tem o que fazer.
+ * lança não tem o que fazer. O VALOR: a consulta particular tem preço único, e
+ * ele entra sozinho assim que o convênio diz que é particular.
  *
- * Só preenche quando está vazia: um registro aberto para edição já traz o que
- * foi gravado, e sobrescrevê-lo seria apagar o que a pessoa corrigiu.
+ * Os dois só preenchem o que está vazio: um registro aberto para edição já traz
+ * o que foi gravado, e sobrescrevê-lo seria apagar o que a pessoa corrigiu.
  */
-function comProcedimentoDaConsulta(rascunho) {
+function comOsPadroesDaConsulta(rascunho) {
   if (!ehLocalDeConsulta(rascunho.local)) return rascunho;
-  if ((rascunho.procedimentos || []).length > 0) return rascunho;
-  return { ...rascunho, procedimentos: procedimentoDaConsulta() };
+
+  const comProcedimento =
+    (rascunho.procedimentos || []).length > 0
+      ? rascunho
+      : { ...rascunho, procedimentos: procedimentoDaConsulta() };
+
+  return comOValorDaConsulta(comProcedimento);
 }
 
 /** A resposta de /api/cadastros com todos os tipos presentes, mesmo os vazios. */
@@ -1082,7 +1090,12 @@ export default function Home() {
 
       // A duplicata é conferida DEPOIS da conversão: é o procedimento final que
       // identifica o lançamento, e antes dela ele ainda estaria em branco.
-      const linhas = convertidas.linhas.map((p) => ({
+      const linhas = convertidas.linhas.map((bruta) => {
+        // A consulta particular nasce com o valor combinado, igual ao
+        // formulário. Vale tanto para a linha que a agenda já trouxe como
+        // PARTICULAR quanto, mais abaixo, para a que for marcada na mão.
+        const p = deConsulta ? comOValorDaConsulta(bruta) : bruta;
+        return {
         ...p,
         jaLancado: jaExiste(p.paciente, data, p.procedimentos),
         incluido: !jaExiste(p.paciente, data, p.procedimentos),
@@ -1093,7 +1106,8 @@ export default function Home() {
         // Na consulta não há cirurgião: não se pergunta, e portanto não falta.
         pedeCirurgiao: !deConsulta && !(p.cirurgiao || "").trim(),
         pedeConvenio: !(p.convenio || "").trim(),
-      }));
+        };
+      });
 
       if (linhas.length === 0) {
         setErrorMsg(
@@ -1329,7 +1343,7 @@ export default function Home() {
         ])
       );
       setDraft(
-        comProcedimentoDaConsulta({
+        comOsPadroesDaConsulta({
           ...emptyDraft(),
           ...parsed,
           ...emCaixa,
@@ -1353,7 +1367,11 @@ export default function Home() {
   function updateDraft(key, value) {
     setDraft((d) => {
       const proximo = { ...d, [key]: value };
-      if (key !== "local") return proximo;
+
+      // Só o local e o convênio mexem no que a consulta tem de fixo. Os demais
+      // campos passam direto: recalcular a cada tecla do nome do paciente seria
+      // trabalho à toa.
+      if (key !== "local" && key !== "convenio") return proximo;
 
       // O procedimento da consulta é escrito pelo app, e acompanha o local.
       //
@@ -1362,14 +1380,16 @@ export default function Home() {
       // um campo invisível preenchido só no envio seria uma gravação que
       // ninguém viu acontecer. Assim o registro sai da tela já completo, e a
       // conferência do Salvar continua sendo a mesma para todo mundo.
-      const agoraEhConsulta = ehLocalDeConsulta(value);
-      const antesEraConsulta = ehLocalDeConsulta(d.local);
-      if (agoraEhConsulta === antesEraConsulta) return proximo;
+      if (key === "local" && ehLocalDeConsulta(value) !== ehLocalDeConsulta(d.local)) {
+        // Trocou para consulta: entra o procedimento fixo. Saiu dela: sai
+        // junto, senão uma cirurgia nasceria com "CONSULTA" no lugar do ato.
+        proximo.procedimentos = ehLocalDeConsulta(value) ? procedimentoDaConsulta() : [];
+      }
 
-      // Trocou para consulta: entra o procedimento fixo. Saiu dela: sai junto,
-      // senão uma cirurgia nasceria com "CONSULTA" no lugar do ato.
-      proximo.procedimentos = agoraEhConsulta ? procedimentoDaConsulta() : [];
-      return proximo;
+      // E o valor combinado entra assim que o convênio diz que é particular —
+      // na tela, para quem lança ver o preço e poder trocá-lo, e não escondido
+      // no envio.
+      return comOsPadroesDaConsulta(proximo);
     });
   }
 
@@ -1687,7 +1707,7 @@ export default function Home() {
 
   function startManual() {
     setErrorMsg("");
-    setDraft(comProcedimentoDaConsulta({ ...emptyDraft(), local: localAtivo }));
+    setDraft(comOsPadroesDaConsulta({ ...emptyDraft(), local: localAtivo }));
     setImagePreview(null);
     setEditingId(null);
     setGuiaInfo(null);
@@ -2445,7 +2465,12 @@ export default function Home() {
                           <select
                             style={estiloDoQueFalta(l.convenio)}
                             value={l.convenio || ""}
-                            onChange={(ev) => atualizarLinha(i, { convenio: ev.target.value })}
+                            onChange={(ev) =>
+                              atualizarLinha(
+                                i,
+                                comOValorDaConsulta({ convenio: ev.target.value, valor: l.valor })
+                              )
+                            }
                           >
                             <option value="">— Convênio —</option>
                             {CONVENIOS_DA_CONSULTA.map((opcao) => (
@@ -2479,8 +2504,12 @@ export default function Home() {
                         l.nGuia ? `Guia ${l.nGuia}` : "",
                         // O procedimento da consulta é dito aqui: ele é gravado
                         // e não tem campo na tela, e o que se grava sem
-                        // aparecer é o que ninguém confere.
+                        // aparecer é o que ninguém confere. O valor da consulta
+                        // particular aparece pelo mesmo motivo.
                         mapaDeConsulta ? PROCEDIMENTO_DA_CONSULTA : "",
+                        mapaDeConsulta && l.valor !== "" && l.valor != null
+                          ? `R$ ${String(l.valor).replace(".", ",")}`
+                          : "",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
