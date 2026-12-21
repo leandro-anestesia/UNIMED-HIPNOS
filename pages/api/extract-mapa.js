@@ -2,6 +2,8 @@ import { emCaixaAlta } from "../../lib/campos";
 import { semOsIgnorados } from "../../lib/procedimentos";
 import { normalizarTexto, semTratamento } from "../../lib/texto";
 import { exigir } from "../../lib/guarda";
+import { convenioDaConsulta, PROCEDIMENTO_DA_CONSULTA } from "../../lib/consultas";
+import { ehLocalDeConsulta } from "../../lib/locais";
 import { ehDaVision } from "../../lib/vision";
 import { textoDaResposta } from "../../lib/resposta-da-ia";
 
@@ -125,6 +127,63 @@ Outras regras:
 - Não invente paciente, procedimento nem valor. Transcreva o que está escrito.`;
 
 /**
+ * Leitura da AGENDA DE CONSULTAS, que é a folha dos locais de consulta.
+ *
+ * Terceira instrução, e não um parágrafo nas outras duas, pelo mesmo motivo que
+ * separou a da Vision: a folha é outra coisa. Aqui não há cirurgião, não há
+ * procedimento e não há guia — a agenda traz horário, paciente e quem paga, e é
+ * só isso que vira registro. O procedimento é escrito pelo app
+ * (`lib/consultas.js`), igual em todas as linhas.
+ *
+ * O que esta folha ensina:
+ *
+ * 1. A coluna Tipo separa o que foi marcado do que não foi: a consulta marcada
+ *    traz "N", e o horário livre vem com a coluna vazia e "HORÁRIO VAGO" no
+ *    lugar do nome. Numa agenda de vinte horários, metade pode estar vaga.
+ * 2. O nome do paciente quebra em duas ou três linhas dentro da própria célula.
+ * 3. A coluna Convênio já diz UNIMED ou OUTROS. As Observações repetem o
+ *    convênio ao lado do nome do cirurgião e do procedimento da futura
+ *    cirurgia, às vezes como "UNIMED (PART)" — nada disso é o convênio da
+ *    consulta nem procedimento dela.
+ * 4. A DATA está na folha, na coluna Data, e é a mesma em todas as linhas. Aqui
+ *    ela é lida, ao contrário do mapa cirúrgico: a agenda sai do sistema dias
+ *    antes, e a consulta aconteceu no dia dela, não no dia em que se lança.
+ */
+const PROMPT_CONSULTAS = `Esta é a AGENDA DE CONSULTAS de um ambulatório, em foto ou em PDF: uma tabela com as colunas Tipo, Data, Hora, Paciente, Idade, Sexo, Genero, Convênio, Observações, Fone, Consulta e Status. Cada linha preenchida é uma consulta marcada.
+
+Responda APENAS com um objeto JSON, sem markdown e sem texto em volta, exatamente com estas chaves:
+{
+  "data": "",
+  "registros": [
+    { "hora": "", "paciente": "", "convenio": "" }
+  ]
+}
+
+- "data": a data da coluna DATA, no formato AAAA-MM-DD. É a mesma em todas as linhas; devolva uma só. Se a folha trouxer mais de uma data, devolva a da primeira consulta marcada.
+
+Para cada consulta marcada:
+
+- "hora": a coluna HORA, no formato HH:MM.
+- "paciente": o nome da coluna PACIENTE. Ele QUEBRA EM VÁRIAS LINHAS dentro da célula — junte todas num nome só, separadas por um espaço, na ordem em que aparecem.
+- "convenio": a coluna CONVÊNIO, e SÓ ela: "UNIMED", "OUTROS", "PARTICULAR". Devolva exatamente a palavra que está nessa coluna. Em branco, devolva "".
+
+O QUE NÃO É CONSULTA MARCADA (não devolva nenhum destes):
+
+- HORÁRIO VAGO: a linha traz a coluna Tipo VAZIA e, no lugar do nome, "HORÁRIO VAGO" (às vezes quebrado em "HORARIO" e "VAGO" em duas linhas). É horário livre, não é paciente. A consulta marcada traz "N" na coluna Tipo.
+- O cabeçalho ("Relatório de Agendamento", "Especialidade:", "Médico:", "Local:", a linha com os nomes das colunas) e o rodapé do sistema.
+
+O QUE NÃO ENTRA EM CAMPO NENHUM:
+
+- A coluna OBSERVAÇÕES inteira. Ela traz o nome do cirurgião, o procedimento da cirurgia que vai acontecer depois ("PROTESE DE MAMA", "VARIZES", "TROCA DE DIU"), o convênio repetido — inclusive escrito "UNIMED (PART)" —, a data da cirurgia e a data de nascimento. NADA disso é o convênio da consulta, e a consulta não tem procedimento: não devolva nem cirurgião, nem procedimento, nem outra data.
+- Idade, Sexo, Genero, Fone, Consulta e Status.
+
+Outras regras:
+
+- O arquivo pode ter VÁRIAS PÁGINAS: numa foto elas aparecem empilhadas, uma embaixo da outra, cada uma com seu cabeçalho; num PDF vêm separadas. Nos dois casos, leia TODAS e junte as consultas numa lista só, na ordem em que aparecem.
+- Campo que não estiver visível ou legível fica como string vazia "".
+- Não invente paciente nem convênio. Transcreva o que está escrito.`
+
+/**
  * A linha é de paciente mesmo?
  *
  * Segunda tranca sobre a instrução: o mapa usa a agenda para recado, e recado
@@ -144,6 +203,12 @@ function ehRecado(registro) {
 
   // Anotação marcada com asterisco, o jeito do mapa de destacar recado.
   if (nome.startsWith("*")) return true;
+
+  // Horário livre da agenda de consultas, escrito no lugar do nome. A instrução
+  // manda pular, e esta é a segunda tranca: horário vago entrando como paciente
+  // vira consulta que não aconteceu. Frase inteira, e não a palavra solta, para
+  // não derrubar um paciente de sobrenome parecido.
+  if (nome === "vago" || nome === "horario vago") return true;
 
   // Sobra de OCR: risco, traço, uma letra solta.
   if (!/[a-z]{3}/.test(nome)) return true;
@@ -181,10 +246,12 @@ export default async function handler(req, res) {
   }
   const ehPdf = tipo === "application/pdf";
 
-  // A Vision usa outra folha, e portanto outra instrução. O resto das clínicas
-  // segue na calibrada contra o ProDoctor.
+  // Três folhas, três instruções. A Vision tem a dela; os locais de consulta
+  // têm a sua, porque ali não se lê cirurgião nem procedimento; o resto das
+  // clínicas segue na calibrada contra o ProDoctor.
   const daVision = ehDaVision(local);
-  const prompt = daVision ? PROMPT_VISION : PROMPT;
+  const deConsulta = ehLocalDeConsulta(local);
+  const prompt = deConsulta ? PROMPT_CONSULTAS : daVision ? PROMPT_VISION : PROMPT;
 
   try {
     const r = await fetch("https://api.anthropic.com/v1/messages", {
@@ -238,22 +305,47 @@ export default async function handler(req, res) {
     const brutos = Array.isArray(parsed.registros) ? parsed.registros : [];
 
     const registros = brutos
-      .map((p) => ({
-        hora: (p.hora || "").toString().trim(),
-        paciente: (p.paciente || "").toString().trim(),
-        convenio: (p.convenio || "").toString().trim(),
-        nGuia: (p.nGuia || "").toString().replace(/\D/g, ""),
-        cirurgiao: semTratamento(p.cirurgiao),
-        // Só a Vision escreve o olho em campo separado: nos outros mapas a
-        // lateralidade já vem dentro do procedimento.
-        ...(daVision ? { olho: emCaixaAlta(p.olho) } : {}),
-        // A mesma regra da guia: internação, visita hospitalar e recém-nascido
-        // são item do hospital, não ato anestésico, e não entram na lista.
-        procedimentos: semOsIgnorados(p.procedimentos),
-      }))
+      .map((p) =>
+        deConsulta
+          ? {
+              hora: (p.hora || "").toString().trim(),
+              paciente: (p.paciente || "").toString().trim(),
+              // Reduzido aos três aqui, e não na tela: é a resposta da leitura
+              // que precisa chegar no vocabulário do app. "UNIMED (PART)" vira
+              // UNIMED, e o que não for nem Unimed nem particular vira OUTROS.
+              convenio: convenioDaConsulta(p.convenio),
+              // Guia, carteira e cirurgião não existem na consulta, e o
+              // procedimento é sempre o mesmo: quem o escreve é o app, não a
+              // leitura, para a folha não poder inventar outro.
+              nGuia: "",
+              cirurgiao: "",
+              procedimentos: [PROCEDIMENTO_DA_CONSULTA],
+            }
+          : {
+              hora: (p.hora || "").toString().trim(),
+              paciente: (p.paciente || "").toString().trim(),
+              convenio: (p.convenio || "").toString().trim(),
+              nGuia: (p.nGuia || "").toString().replace(/\D/g, ""),
+              cirurgiao: semTratamento(p.cirurgiao),
+              // Só a Vision escreve o olho em campo separado: nos outros mapas a
+              // lateralidade já vem dentro do procedimento.
+              ...(daVision ? { olho: emCaixaAlta(p.olho) } : {}),
+              // A mesma regra da guia: internação, visita hospitalar e recém-nascido
+              // são item do hospital, não ato anestésico, e não entram na lista.
+              procedimentos: semOsIgnorados(p.procedimentos),
+            }
+      )
       .filter((p) => !ehRecado(p));
 
-    return res.status(200).json({ registros });
+    // A data só vem da agenda de consultas, que a traz impressa e é lançada
+    // dias depois. No mapa cirúrgico quem informa a data é o app, e mandá-la
+    // daqui só daria à leitura o poder de errar o mês inteiro.
+    const dataDaAgenda =
+      deConsulta && /^\d{4}-\d{2}-\d{2}$/.test((parsed.data || "").toString().trim())
+        ? parsed.data.toString().trim()
+        : "";
+
+    return res.status(200).json(dataDaAgenda ? { data: dataDaAgenda, registros } : { registros });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: err.message || "Erro desconhecido ao processar o mapa" });
