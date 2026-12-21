@@ -19,7 +19,12 @@ import {
 import { normalizarTexto } from "../lib/texto";
 import { analisarGuia } from "../lib/guia";
 import { estadoDe, foiExecutada, opcoesDe, padraoDe, rotuloDe } from "../lib/estados";
-import { NOMES_DE_LOCAL, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
+import { ehLocalDeConsulta, NOMES_DE_LOCAL, nomeDoLocal, ultimoCorteDoLocal } from "../lib/locais";
+import {
+  CONVENIOS_DA_CONSULTA,
+  procedimentoDaConsulta,
+  PROCEDIMENTO_DA_CONSULTA,
+} from "../lib/consultas";
 import { ehDaVision, regrasDaVision } from "../lib/vision";
 import { camposDaGuia, ehMapaNaFoto } from "../lib/leitura";
 import { faltasDoMapa } from "../lib/mapa";
@@ -188,6 +193,10 @@ const TODOS_OS_CONVENIOS = "todos";
  */
 function cabeNesteRegistro(campo, entry) {
   const modelo = modeloDoRegistro(entry);
+  // Nos locais de consulta a mesma regra vale com outro motivo: não é que a
+  // coluna não exista, é que a consulta não tem o dado. Guia, carteira,
+  // cirurgião e cobrança por tempo são da cirurgia.
+  if (campo.soCirurgia && ehLocalDeConsulta(entry && entry.local)) return false;
   if (campo.soParticular && modelo !== "particular") return false;
   if (campo.naoParticular && modelo === "particular") return false;
   if (campo.soUnimed && modelo !== "convenio") return false;
@@ -301,6 +310,24 @@ function marcados(linhas) {
 
 /** Um cadastro vazio por tipo — a forma que o estado sempre tem. */
 const CADASTROS_VAZIOS = Object.fromEntries(TIPOS_DE_CADASTRO.map((t) => [t, []]));
+
+/**
+ * O rascunho que nasce num local de consulta já nasce com o procedimento.
+ *
+ * O procedimento da consulta é um só e quem o escreve é o app
+ * (`lib/consultas.js`), porque o servidor recusa registro sem procedimento. A
+ * lista some da tela nesse local, então ela tem de chegar preenchida — senão o
+ * Salvar recusa pedindo um procedimento que não está em campo nenhum, e quem
+ * lança não tem o que fazer.
+ *
+ * Só preenche quando está vazia: um registro aberto para edição já traz o que
+ * foi gravado, e sobrescrevê-lo seria apagar o que a pessoa corrigiu.
+ */
+function comProcedimentoDaConsulta(rascunho) {
+  if (!ehLocalDeConsulta(rascunho.local)) return rascunho;
+  if ((rascunho.procedimentos || []).length > 0) return rascunho;
+  return { ...rascunho, procedimentos: procedimentoDaConsulta() };
+}
 
 /** A resposta de /api/cadastros com todos os tipos presentes, mesmo os vazios. */
 function comTodosOsTipos(data) {
@@ -1034,7 +1061,13 @@ export default function Home() {
       // A data do lançamento é a de hoje, não a do mapa: a folha costuma ser de
       // dias antes, e é lendo-a que o lançamento acontece. Quem precisar de
       // outra data troca no campo do mapa, que vale para todos os pacientes.
-      const data = agoraLocal().data;
+      //
+      // A agenda de consultas é a exceção, e por decisão de quem usa o app: ela
+      // traz a data impressa em todas as linhas, e a consulta aconteceu no dia
+      // dela. Ler a agenda de terça na quinta tem de cair na terça, senão a
+      // conferência do mês fecha errado. Continua editável no campo do mapa.
+      const deConsulta = ehLocalDeConsulta(localAtivo);
+      const data = (deConsulta && parsed.data) || agoraLocal().data;
       const lidas = (parsed.registros || []).map((p) => ({
         ...p,
         paciente: (p.paciente || "").toUpperCase(),
@@ -1057,7 +1090,8 @@ export default function Home() {
         // é posta AQUI, na leitura, e não recalculada depois: se o campo
         // aparecesse por "está vazio agora", ele sumiria na primeira letra
         // digitada, no meio da palavra.
-        pedeCirurgiao: !(p.cirurgiao || "").trim(),
+        // Na consulta não há cirurgião: não se pergunta, e portanto não falta.
+        pedeCirurgiao: !deConsulta && !(p.cirurgiao || "").trim(),
         pedeConvenio: !(p.convenio || "").trim(),
       }));
 
@@ -1120,9 +1154,18 @@ export default function Home() {
     }));
   }
 
+  // Nos locais de consulta o app pergunta outra coisa: some a cirurgia inteira
+  // — guia, carteira, cirurgião, procedimento — e sobram data, hora, local,
+  // paciente e convênio. O formulário olha o local do rascunho; o mapa olha o
+  // local ativo, que é o que foi lido.
+  const lancandoConsulta = ehLocalDeConsulta(draft.local);
+  const mapaDeConsulta = ehLocalDeConsulta(localAtivo);
+
   // O que falta nas linhas MARCADAS. O contador cai sozinho conforme a pessoa
   // preenche, porque conta campo vazio e não a marca posta na leitura.
-  const faltasNoMapa = mapa ? faltasDoMapa(mapa.linhas) : { cirurgiao: 0, convenio: 0 };
+  const faltasNoMapa = mapa
+    ? faltasDoMapa(mapa.linhas, { comCirurgiao: !mapaDeConsulta })
+    : { cirurgiao: 0, convenio: 0 };
 
   /** Salva os pacientes marcados do mapa, todos de uma vez. */
   async function salvarMapa() {
@@ -1285,14 +1328,16 @@ export default function Home() {
           (parsed[f.key] || "").toString().toUpperCase(),
         ])
       );
-      setDraft({
-        ...emptyDraft(),
-        ...parsed,
-        ...emCaixa,
-        local: localAtivo,
-        nGuia: guia.numero,
-        procedimentos: paraLinhas(parsed.procedimentos),
-      });
+      setDraft(
+        comProcedimentoDaConsulta({
+          ...emptyDraft(),
+          ...parsed,
+          ...emCaixa,
+          local: localAtivo,
+          nGuia: guia.numero,
+          procedimentos: paraLinhas(parsed.procedimentos),
+        })
+      );
       setStatus("review");
     } catch (err) {
       console.error(err);
@@ -1306,7 +1351,26 @@ export default function Home() {
   }
 
   function updateDraft(key, value) {
-    setDraft((d) => ({ ...d, [key]: value }));
+    setDraft((d) => {
+      const proximo = { ...d, [key]: value };
+      if (key !== "local") return proximo;
+
+      // O procedimento da consulta é escrito pelo app, e acompanha o local.
+      //
+      // Posto aqui, e não na hora de salvar, porque é aqui que ele passa a ser
+      // verdade: a lista de procedimentos some da tela no local de consulta, e
+      // um campo invisível preenchido só no envio seria uma gravação que
+      // ninguém viu acontecer. Assim o registro sai da tela já completo, e a
+      // conferência do Salvar continua sendo a mesma para todo mundo.
+      const agoraEhConsulta = ehLocalDeConsulta(value);
+      const antesEraConsulta = ehLocalDeConsulta(d.local);
+      if (agoraEhConsulta === antesEraConsulta) return proximo;
+
+      // Trocou para consulta: entra o procedimento fixo. Saiu dela: sai junto,
+      // senão uma cirurgia nasceria com "CONSULTA" no lugar do ato.
+      proximo.procedimentos = agoraEhConsulta ? procedimentoDaConsulta() : [];
+      return proximo;
+    });
   }
 
   /**
@@ -1623,7 +1687,7 @@ export default function Home() {
 
   function startManual() {
     setErrorMsg("");
-    setDraft({ ...emptyDraft(), local: localAtivo });
+    setDraft(comProcedimentoDaConsulta({ ...emptyDraft(), local: localAtivo }));
     setImagePreview(null);
     setEditingId(null);
     setGuiaInfo(null);
@@ -2162,7 +2226,7 @@ export default function Home() {
                       mudança é invisível para quem aprendeu que aqui era "a
                       guia", e o colega continuaria procurando o botão do mapa. */}
                   <span style={{ display: "block", fontSize: 13, fontWeight: 400, opacity: 0.75, marginTop: 2 }}>
-                    Guia, etiqueta ou mapa cirúrgico
+                    {mapaDeConsulta ? "Agenda de consultas" : "Guia, etiqueta ou mapa cirúrgico"}
                   </span>
                 </span>
               </button>
@@ -2184,7 +2248,7 @@ export default function Home() {
                   disabled={!podeLancar}
                 >
                   <span className="inicio-bloco-icone"><Icone nome="mapa" /></span>
-                  Mapa em PDF
+                  {mapaDeConsulta ? "Agenda em PDF" : "Mapa em PDF"}
                 </button>
                 <button type="button" className="inicio-bloco" onClick={startManual} disabled={!podeLancar}>
                   <span className="inicio-bloco-icone"><Icone nome="lapis" /></span>
@@ -2217,6 +2281,8 @@ export default function Home() {
               ? "Lendo a guia…"
               : lendo === "mapa-na-foto"
               ? "É um mapa cirúrgico. Lendo o mapa…"
+              : mapaDeConsulta
+              ? "Lendo a agenda de consultas…"
               : "Lendo o mapa cirúrgico…"}
             {/* Um PDF de várias páginas leva bem mais tempo que uma foto. Sem
                 dizer isso, a espera parece travamento e o dedo volta ao botão
@@ -2236,7 +2302,7 @@ export default function Home() {
         {status === "mapa" && mapa && (
           <div style={{ border: `1px solid ${CORES.borda}`, borderRadius: 8, background: "white", overflow: "hidden" }}>
             <div style={{ background: CORES.clara, padding: "12px 16px", borderBottom: `1px solid ${CORES.borda}`, fontSize: TEXTO.apoio, fontWeight: 600 }}>
-              Mapa de {localAtivo} — {mapa.linhas.length} paciente(s)
+              {mapaDeConsulta ? "Agenda" : "Mapa"} de {localAtivo} — {mapa.linhas.length} paciente(s)
             </div>
 
             {errorMsg && (
@@ -2249,7 +2315,7 @@ export default function Home() {
                 plantão, e perguntar paciente a paciente seria repetir a mesma
                 resposta dez vezes. */}
             <div style={{ padding: 16, display: "flex", flexDirection: "column", gap: 12, borderBottom: `1px solid ${CORES.bordaSuave}` }}>
-              <Field label="Data do mapa">
+              <Field label={mapaDeConsulta ? "Data das consultas" : "Data do mapa"}>
                 <input
                   style={inputStyle}
                   type="date"
@@ -2326,6 +2392,10 @@ export default function Home() {
                     />
                   </div>
                   <div style={{ paddingLeft: 28, marginTop: 4 }}>
+                    {/* Na agenda de consultas o procedimento é um só, escrito
+                        pelo app, e aparece na linha cinza embaixo. Campo aberto
+                        aqui seria convite a trocar o que não tem alternativa. */}
+                    {!mapaDeConsulta && (
                     <input
                       style={{ ...inputStyle, fontSize: TEXTO.apoio }}
                       type="text"
@@ -2340,6 +2410,7 @@ export default function Home() {
                       }
                       placeholder="Procedimento"
                     />
+                    )}
 
                     {/* O que a folha não trouxe, aberto aqui para digitar.
 
@@ -2368,13 +2439,30 @@ export default function Home() {
                     )}
                     {l.pedeConvenio && (
                       <div style={{ marginTop: 4 }}>
-                        <AutocompleteInput
-                          value={l.convenio || ""}
-                          onChange={(v) => atualizarLinha(i, { convenio: v.toUpperCase() })}
-                          options={cadastros.convenios || []}
-                          placeholder="Convênio"
-                          estilo={estiloDoQueFalta(l.convenio)}
-                        />
+                        {/* Na consulta são três, e só três: a mesma lista
+                            fechada do formulário, pelo mesmo motivo. */}
+                        {mapaDeConsulta ? (
+                          <select
+                            style={estiloDoQueFalta(l.convenio)}
+                            value={l.convenio || ""}
+                            onChange={(ev) => atualizarLinha(i, { convenio: ev.target.value })}
+                          >
+                            <option value="">— Convênio —</option>
+                            {CONVENIOS_DA_CONSULTA.map((opcao) => (
+                              <option key={opcao} value={opcao}>
+                                {opcao}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <AutocompleteInput
+                            value={l.convenio || ""}
+                            onChange={(v) => atualizarLinha(i, { convenio: v.toUpperCase() })}
+                            options={cadastros.convenios || []}
+                            placeholder="Convênio"
+                            estilo={estiloDoQueFalta(l.convenio)}
+                          />
+                        )}
                       </div>
                     )}
 
@@ -2389,6 +2477,10 @@ export default function Home() {
                           : l.convenio,
                         l.cirurgiao ? `Dr(a). ${l.cirurgiao}` : "",
                         l.nGuia ? `Guia ${l.nGuia}` : "",
+                        // O procedimento da consulta é dito aqui: ele é gravado
+                        // e não tem campo na tela, e o que se grava sem
+                        // aparecer é o que ninguém confere.
+                        mapaDeConsulta ? PROCEDIMENTO_DA_CONSULTA : "",
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -2501,8 +2593,13 @@ export default function Home() {
                 // convênio volte a ser particular.
                 if (!cabeNesteRegistro(f, draft)) return null;
 
-                // Lista fechada: o local sai dela, e digitar não é opção.
-                if (f.opcoes) {
+                // Lista fechada: o local sai dela, e digitar não é opção. Na
+                // consulta o convênio também vira lista fechada — são três,
+                // sempre as mesmas, e campo aberto ali só criaria grafia nova
+                // para a mesma conta.
+                const opcoes =
+                  f.opcoes || (f.key === "convenio" && lancandoConsulta ? CONVENIOS_DA_CONSULTA : null);
+                if (opcoes) {
                   const vazio = !(draft[f.key] || "").trim();
                   const reprovado = f.required && !!errorMsg && vazio;
                   return (
@@ -2517,7 +2614,7 @@ export default function Home() {
                         onChange={(e) => updateDraft(f.key, e.target.value)}
                       >
                         <option value="">— Escolha —</option>
-                        {f.opcoes.map((opcao) => (
+                        {opcoes.map((opcao) => (
                           <option key={opcao} value={opcao}>
                             {opcao}
                           </option>
@@ -2677,7 +2774,13 @@ export default function Home() {
 
               {/* Procedimentos solicitados: a leitura traz todos marcados, e o
                   anestesista desmarca o que não se aplica. Só os marcados são
-                  gravados, na mesma célula da planilha. */}
+                  gravados, na mesma célula da planilha.
+
+                  Na consulta a lista inteira some: o procedimento é um só,
+                  sempre o mesmo, e quem o escreve é o app (`lib/consultas.js`).
+                  Deixar a lista aqui seria oferecer a troca de um valor que não
+                  tem alternativa. */}
+              {!lancandoConsulta && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {/* O asterisco e o vermelho seguem a mesma regra dos outros
                     campos obrigatórios: o aviso só pinta depois de uma
@@ -2736,6 +2839,7 @@ export default function Home() {
                   + Acrescentar procedimento
                 </button>
               </div>
+              )}
 
               {/* O parto é o caso em que a analgesia fica sem cobrar: lança-se
                   a cesariana, que é o ato, e a assistência ao trabalho de
@@ -2794,8 +2898,9 @@ export default function Home() {
 
               {/* O complementar é cobrança à parte, pela operadora: na
                   planilha particular não há coluna para ele, e aqui seria uma
-                  lista de dez caixas sem destino. */}
-              {!ehParticular(draft) && (
+                  lista de dez caixas sem destino. Na consulta, idem: tudo que
+                  está nessa lista é ato de centro cirúrgico. */}
+              {!ehParticular(draft) && !lancandoConsulta && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <span style={{ fontSize: TEXTO.miudo, color: CORES.suave }}>Procedimento Complementar</span>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
