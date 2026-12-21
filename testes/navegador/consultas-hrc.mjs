@@ -93,6 +93,18 @@ vistos = await rotulos();
 ok("no particular, o valor aparece", tem("Valor"), JSON.stringify(vistos));
 ok("  e o recebido também", tem("Recebido"));
 
+// O preço da consulta é único e combinado pela equipe: ele entra sozinho, para
+// ninguém digitá-lo dez vezes numa tarde.
+const campoDoValor = p.locator('input[placeholder="0,00"]');
+ok("  e já vem com o valor combinado", (await campoDoValor.inputValue()) === "200",
+  await campoDoValor.inputValue());
+
+// É padrão, não trava: quem cobrar diferente troca ali mesmo.
+await campoDoValor.fill("350");
+await p.waitForTimeout(400);
+ok("  e dá para trocar por outro", (await campoDoValor.inputValue()) === "350",
+  await campoDoValor.inputValue());
+
 // Mas a cobrança por HORA continua fora: consulta não se cobra por hora, e
 // estes dois são os únicos do grupo do particular que voltaram.
 ok("  e início e término continuam fora", !tem("Início") && !tem("Término"));
@@ -140,7 +152,13 @@ const selects2 = await opcoesDosSelects();
 await p.locator("select").nth(selects2.findIndex((o) => o.includes("PARTICULAR"))).selectOption("PARTICULAR");
 await p.waitForTimeout(500);
 await preencher(p, "Paciente", "PACIENTE DE TESTE 02");
-await preencher(p, "Valor", "400,00");
+
+// De propósito NÃO mexe no valor: é assim que se prova que o combinado é o que
+// chega ao registro, e não só o que aparece na tela.
+ok("o valor combinado está na tela de novo",
+  (await p.locator('input[placeholder="0,00"]').inputValue()) === "200",
+  await p.locator('input[placeholder="0,00"]').inputValue());
+
 await p.getByRole("button", { name: /^Sim$/ }).first().click();
 await p.waitForTimeout(300);
 await preencher(p, "Anestesiologista que fez o procedimento", "LEANDRO MARQUES CORREA");
@@ -151,7 +169,8 @@ const comValor = (await p.request.get("/api/entries").then((r) => r.json())).fin
   (e) => e.paciente === "PACIENTE DE TESTE 02"
 );
 ok("a consulta particular foi gravada", !!comValor, JSON.stringify(comValor || null));
-ok("  com o valor que foi digitado", comValor && comValor.valor === 400, String(comValor && comValor.valor));
+ok("  com o valor combinado, sem ninguém digitar", comValor && comValor.valor === 200,
+  String(comValor && comValor.valor));
 ok("  e com o recebido marcado", comValor && comValor.recebido === "sim", String(comValor && comValor.recebido));
 ok("  e ainda com o procedimento CONSULTA",
   comValor && JSON.stringify(comValor.procedimentos) === '["CONSULTA"]',
@@ -234,7 +253,13 @@ ok("a linha diz o procedimento que vai ser gravado", (await p.getByText(/CONSULT
 // Lançar as três e conferir o gravado.
 const iSelect = selectsDoMapa.findIndex((o) => o.includes("PARTICULAR"));
 await p.locator("select").nth(iSelect).selectOption("PARTICULAR");
-await p.waitForTimeout(400);
+await p.waitForTimeout(600);
+
+// Marcar PARTICULAR na agenda põe o valor combinado, igual ao formulário — e a
+// linha mostra, porque o que se grava sem aparecer é o que ninguém confere.
+ok("a linha marcada como particular mostra o valor",
+  (await p.getByText(/R\$ 200/).count()) >= 1,
+  String(await p.getByText(/R\$ 200/).count()));
 await p.locator('input[placeholder="Anestesiologista"]').fill("LEANDRO MARQUES CORREA");
 await p.getByRole("button", { name: /Adicionar 3 registro/ }).click();
 await p.waitForTimeout(3500);
@@ -253,6 +278,15 @@ ok("  todas com o procedimento CONSULTA",
 ok("  e a que estava sem convênio saiu PARTICULAR",
   daAgenda.some((e) => e.convenio === "PARTICULAR"),
   JSON.stringify(daAgenda.map((e) => e.convenio)));
+
+// A particular da agenda foi gravada COM o valor; as outras duas, sem — não há
+// o que acertar com o paciente numa consulta de convênio.
+const particularDaAgenda = daAgenda.find((e) => e.convenio === "PARTICULAR");
+ok("  com o valor combinado", particularDaAgenda && particularDaAgenda.valor === 200,
+  String(particularDaAgenda && particularDaAgenda.valor));
+ok("  e as de convênio sem valor nenhum",
+  daAgenda.filter((e) => e.convenio !== "PARTICULAR").every((e) => e.valor === "" || e.valor == null),
+  JSON.stringify(daAgenda.map((e) => [e.convenio, e.valor])));
 
 ok("nenhum erro de página", erros.length === 0, erros.join(" | "));
 
