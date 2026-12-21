@@ -2,7 +2,7 @@ import { emCaixaAlta } from "../../lib/campos";
 import { semOsIgnorados } from "../../lib/procedimentos";
 import { normalizarTexto, semTratamento } from "../../lib/texto";
 import { exigir } from "../../lib/guarda";
-import { convenioDaConsulta, PROCEDIMENTO_DA_CONSULTA } from "../../lib/consultas";
+import { linhaDaConsulta } from "../../lib/consultas";
 import { ehLocalDeConsulta } from "../../lib/locais";
 import { ehDaVision } from "../../lib/vision";
 import { textoDaResposta } from "../../lib/resposta-da-ia";
@@ -164,7 +164,8 @@ Responda APENAS com um objeto JSON, sem markdown e sem texto em volta, exatament
 Para cada consulta marcada:
 
 - "hora": a coluna HORA, no formato HH:MM.
-- "paciente": o nome da coluna PACIENTE. Ele QUEBRA EM VÁRIAS LINHAS dentro da célula — junte todas num nome só, separadas por um espaço, na ordem em que aparecem.
+- "paciente": o nome da coluna PACIENTE, e SÓ o nome. Ele QUEBRA EM VÁRIAS LINHAS dentro da célula — junte todas num nome só, separadas por um espaço, na ordem em que aparecem.
+  A secretaria escreve recados dentro dessa mesma célula, e eles NÃO são parte do nome: um horário entre parênteses no meio ("(16:20)") e um código colado no fim, feito com os pedaços EX, GUIA e OK ("EX GUIAOK", "EXOKGUIA", "EXOKGUIAOK"). Deixe os dois de fora e devolva só o nome da pessoa. A linha continua sendo paciente: o recado no nome não a transforma em recado.
 - "convenio": a coluna CONVÊNIO, e SÓ ela: "UNIMED", "OUTROS", "PARTICULAR". Devolva exatamente a palavra que está nessa coluna. Em branco, devolva "".
 
 O QUE NÃO É CONSULTA MARCADA (não devolva nenhum destes):
@@ -190,7 +191,7 @@ Outras regras:
  * entrando como paciente vira lançamento de cirurgia que não existiu. Some
  * calado, porque a tela seguinte mostra a lista para conferir antes de salvar.
  */
-function ehRecado(registro) {
+export function ehRecado(registro) {
   const nome = normalizarTexto(registro.paciente);
   if (!nome) return true;
 
@@ -307,20 +308,13 @@ export default async function handler(req, res) {
     const registros = brutos
       .map((p) =>
         deConsulta
-          ? {
-              hora: (p.hora || "").toString().trim(),
-              paciente: (p.paciente || "").toString().trim(),
-              // Reduzido aos três aqui, e não na tela: é a resposta da leitura
-              // que precisa chegar no vocabulário do app. "UNIMED (PART)" vira
-              // UNIMED, e o que não for nem Unimed nem particular vira OUTROS.
-              convenio: convenioDaConsulta(p.convenio),
-              // Guia, carteira e cirurgião não existem na consulta, e o
-              // procedimento é sempre o mesmo: quem o escreve é o app, não a
-              // leitura, para a folha não poder inventar outro.
-              nGuia: "",
-              cirurgiao: "",
-              procedimentos: [PROCEDIMENTO_DA_CONSULTA],
-            }
+          ? // Montada em `lib/consultas.js`, e não aqui: a suíte de navegador
+            // intercepta a rede e fica depois da rota, então montagem solta
+            // aqui passaria sem ser vista. Os recados da secretaria saem lá
+            // dentro, antes do `ehRecado` logo abaixo — ele joga fora toda
+            // linha cujo nome tenha número, e um horário anotado no nome fazia
+            // a paciente sumir calada.
+            linhaDaConsulta(p)
           : {
               hora: (p.hora || "").toString().trim(),
               paciente: (p.paciente || "").toString().trim(),
