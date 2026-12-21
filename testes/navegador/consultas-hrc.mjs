@@ -71,10 +71,39 @@ ok("o convênio é lista fechada de três",
 
 // Lançar, e conferir o que foi GRAVADO.
 await preencher(p, "Paciente", "PACIENTE DE TESTE 01");
+/* ── O dinheiro da consulta particular ─────────────────────────────────── */
+
 // O <select> do convênio é o que tem UNIMED entre as opções; o outro é o do
 // local, cujas opções são os nomes das clínicas.
-await p.locator("select").nth(selects.findIndex((o) => o.includes("UNIMED"))).selectOption("UNIMED");
-await p.waitForTimeout(400);
+const iConvenio = selects.findIndex((o) => o.includes("UNIMED"));
+const escolherConvenio = async (nome) => {
+  await p.locator("select").nth(iConvenio).selectOption(nome);
+  await p.waitForTimeout(500);
+};
+
+// Com o convênio ainda em branco o registro é da Unimed, e não há o que cobrar
+// do paciente: os dois do dinheiro ficam fora.
+ok("sem convênio, não pede valor", !tem("Valor"));
+ok("  nem recebido", !tem("Recebido"));
+
+// Particular: a consulta tem preço, e esconder isso faria a planilha particular
+// receber a consulta sem o valor dela.
+await escolherConvenio("PARTICULAR");
+vistos = await rotulos();
+ok("no particular, o valor aparece", tem("Valor"), JSON.stringify(vistos));
+ok("  e o recebido também", tem("Recebido"));
+
+// Mas a cobrança por HORA continua fora: consulta não se cobra por hora, e
+// estes dois são os únicos do grupo do particular que voltaram.
+ok("  e início e término continuam fora", !tem("Início") && !tem("Término"));
+ok("  e quem recebeu também", !tem("Quem Recebeu"));
+
+// Voltando para a Unimed, os dois somem de novo — é o mesmo `soParticular` da
+// cirurgia que manda, e não uma regra nova só da consulta.
+await escolherConvenio("UNIMED");
+vistos = await rotulos();
+ok("de volta na Unimed, o valor some", !tem("Valor"), JSON.stringify(vistos));
+ok("  e o recebido também", !tem("Recebido"));
 await preencher(p, "Anestesiologista que fez o procedimento", "LEANDRO MARQUES CORREA");
 // O botão de salvar tem nome diferente nos dois apps: "Adicionar ao controle"
 // no oficial, "Salvar" no de teste. A suíte é a mesma nos dois.
@@ -100,6 +129,33 @@ ok("  e com o procedimento CONSULTA",
   JSON.stringify(consulta.procedimentos) === '["CONSULTA"]',
   JSON.stringify(consulta.procedimentos));
 ok("  sem cirurgião", !(consulta.cirurgiao || "").trim(), String(consulta.cirurgiao));
+
+/* ═══ 1b. Uma consulta particular, com o valor gravado ═══════════════════ */
+
+await p.goto("/", { waitUntil: "networkidle" });
+await p.waitForTimeout(2000);
+await abrirManual(p, "CONSULTAS HRC");
+
+const selects2 = await opcoesDosSelects();
+await p.locator("select").nth(selects2.findIndex((o) => o.includes("PARTICULAR"))).selectOption("PARTICULAR");
+await p.waitForTimeout(500);
+await preencher(p, "Paciente", "PACIENTE DE TESTE 02");
+await preencher(p, "Valor", "400,00");
+await p.getByRole("button", { name: /^Sim$/ }).first().click();
+await p.waitForTimeout(300);
+await preencher(p, "Anestesiologista que fez o procedimento", "LEANDRO MARQUES CORREA");
+await p.getByRole("button", { name: /^(Adicionar ao controle|Salvar)$/ }).first().click();
+await p.waitForTimeout(3000);
+
+const comValor = (await p.request.get("/api/entries").then((r) => r.json())).find(
+  (e) => e.paciente === "PACIENTE DE TESTE 02"
+);
+ok("a consulta particular foi gravada", !!comValor, JSON.stringify(comValor || null));
+ok("  com o valor que foi digitado", comValor && comValor.valor === 400, String(comValor && comValor.valor));
+ok("  e com o recebido marcado", comValor && comValor.recebido === "sim", String(comValor && comValor.recebido));
+ok("  e ainda com o procedimento CONSULTA",
+  comValor && JSON.stringify(comValor.procedimentos) === '["CONSULTA"]',
+  JSON.stringify(comValor && comValor.procedimentos));
 
 /* ═══ 2. O hospital continua pedindo tudo ════════════════════════════════ */
 
