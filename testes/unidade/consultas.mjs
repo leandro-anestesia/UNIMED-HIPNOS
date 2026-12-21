@@ -86,16 +86,28 @@ ok("somem na consulta",
       "cirurgiao",
       "inicio",
       "termino",
-      "valor",
-      "recebido",
       "quemRecebeu",
     ]),
   JSON.stringify(soCirurgia));
 
 const ficam = CAMPOS_DO_REGISTRO.filter((f) => !f.soCirurgia).map((f) => f.key);
-ok("  e ficam local, paciente e convênio",
-  JSON.stringify(ficam) === JSON.stringify(["local", "paciente", "convenio"]),
+ok("  e ficam local, paciente, convênio, valor e recebido",
+  JSON.stringify(ficam) === JSON.stringify(["local", "paciente", "convenio", "valor", "recebido"]),
   JSON.stringify(ficam));
+
+// O valor e o recebido ficam, mas não aparecem sempre: quem os mostra é o
+// `soParticular`, o mesmo da cirurgia. Na consulta da Unimed e na OUTROS eles
+// continuam fora — não há o que cobrar do paciente ali.
+const doParticular = CAMPOS_DO_REGISTRO.filter((f) => !f.soCirurgia && f.soParticular).map((f) => f.key);
+ok("  e os dois do dinheiro seguem presos ao particular",
+  JSON.stringify(doParticular) === JSON.stringify(["valor", "recebido"]),
+  JSON.stringify(doParticular));
+
+// Início e término continuam fora: consulta não se cobra por hora.
+const porHora = CAMPOS_DO_REGISTRO.filter((f) => f.hora).map((f) => f.key);
+ok("  e a cobrança por hora continua só na cirurgia",
+  porHora.every((k) => soCirurgia.includes(k)),
+  JSON.stringify(porHora));
 
 /* ── O contador do mapa, sem cirurgião ───────────────────────────────────── */
 
